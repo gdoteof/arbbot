@@ -247,6 +247,12 @@ pub trait VenueGateway {
         Err(VenueError::NotWired)
     }
 
+    /// Cumulative fills on every order RESTING on the account, keyed by venue
+    /// order id, in one listing. `None` for a row that carried no count.
+    fn resting_filled_qtys(&self) -> Result<BTreeMap<String, Option<i64>>, VenueError> {
+        Err(VenueError::NotWired)
+    }
+
 
     /// What that same order actually traded AT. `order_filled_qty` answers only
     /// the count, and every caller that needed a price then recorded the LIMIT

@@ -1049,7 +1049,17 @@ pub fn spawn_executors(
         let st = stats.clone();
         let h = halt().clone();
         let peers = peers.clone();
-        tokio::spawn(run_executor(venue, rate_per_s, sink, peers, rx, st, h, acks));
+        // PM-US maker fills have a REST reader as well as the stream; see
+        // `maker_fills`. Kalshi's fill channel reconciles on reconnect instead.
+        let watch = match (venue, &sink, &acks) {
+            (Venue::PolymarketUs, Some(s), Some(a)) => {
+                let w = Arc::new(crate::maker_fills::MakerFills::default());
+                tokio::spawn(crate::maker_fills::run(w.clone(), s.clone(), a.clone()));
+                Some(w)
+            }
+            _ => None,
+        };
+        tokio::spawn(run_executor(venue, rate_per_s, sink, peers, rx, st, h, acks, watch));
         txs.insert(venue, tx);
     }
     (txs, stats)
@@ -1096,6 +1106,7 @@ async fn run_executor(
     st: Arc<ExecStats>,
     halt: Arc<Halt>,
     acks: Option<mpsc::Sender<crate::feed::FeedMsg>>,
+    watch: Option<Arc<crate::maker_fills::MakerFills>>,
 ) {
     let mut tokens = rate_per_s.max(0.0);
     let mut last = Instant::now();
@@ -1354,6 +1365,9 @@ async fn run_executor(
                             }),
                         )
                         .await;
+                        if let Some(w) = watch.as_ref().filter(|_| !is_taker(p)) {
+                            w.on_ack(&vid, &p.market, Instant::now());
+                        }
                         track_entry_ioc(venue, p, &vid, sink2.clone(), &acks);
                     }
                     _ => eprintln!("[exec] {venue:?} cancelled"),
@@ -1412,6 +1426,10 @@ async fn run_executor(
         if let Some((by, market, attempt)) = &cancelling {
             tell_engine(&acks, cancel_result(venue, by, market, *attempt, failure.as_deref()))
                 .await;
+            // An accepted cancel is no evidence the order did not fill first.
+            if let (Some(w), CancelBy::VenueId(vid), None) = (&watch, by, &failure) {
+                w.on_cancelled(vid, Instant::now());
+            }
         }
         // A place whose answer was LOST may still have reached the venue. Kalshi
         // has recovered from this since the first live smoke left an order
@@ -1459,6 +1477,9 @@ async fn run_executor(
                     }),
                 )
                 .await;
+                if let Some(w) = watch.as_ref().filter(|_| !is_taker(p)) {
+                    w.on_ack(&vid, &p.market, Instant::now());
+                }
                 track_entry_ioc(venue, p, &vid, sink2.clone(), &acks);
             }
             Ok(Ok(None)) => {}
@@ -1725,7 +1746,8 @@ mod tests {
         }
         drop(tx); // the loop ends when the channel closes
         let st = stats();
-        run_executor(Venue::Kalshi, 0.0, Some(sink), Arc::default(), rx, st.clone(), halt, None).await;
+        run_executor(Venue::Kalshi, 0.0, Some(sink), Arc::default(), rx, st.clone(), halt, None, None)
+            .await;
         st
     }
 
@@ -1759,7 +1781,7 @@ mod tests {
         let (atx, mut arx) = mpsc::channel::<crate::feed::FeedMsg>(64);
         let st = stats();
         let halt = Arc::new(Halt::default());
-        run_executor(venue, 0.0, Some(sink), Arc::new(peers), rx, st.clone(), halt, Some(atx))
+        run_executor(venue, 0.0, Some(sink), Arc::new(peers), rx, st.clone(), halt, Some(atx), None)
             .await;
         let mut told = Vec::new();
         while let Ok(m) = arx.try_recv() {
@@ -2358,6 +2380,7 @@ mod tests {
             stats(),
             halt.clone(),
             None,
+            None,
         ));
         // The place the engine emitted a moment before SIGTERM.
         tx.send(place("m1785257819053")).await.unwrap();
@@ -2640,7 +2663,7 @@ mod tests {
         // `None` is the whole point: this is the posture arb-recorder runs in,
         // and the one INTL is in for the life of every armed session.
         let halt = Arc::new(Halt::default());
-        run_executor(Venue::Polymarket, 0.0, None, Arc::default(), rx, st.clone(), halt, Some(atx))
+        run_executor(Venue::Polymarket, 0.0, None, Arc::default(), rx, st.clone(), halt, Some(atx), None)
             .await;
 
         assert_eq!(st.sent.load(Ordering::Relaxed), 0, "a dry run reaches no venue, ever");
@@ -2885,7 +2908,7 @@ mod tests {
         let st = stats();
         let (atx, mut arx) = mpsc::channel::<crate::feed::FeedMsg>(8);
         let peers = Arc::default();
-        run_executor(Venue::PolymarketUs, 0.0, Some(lost), peers, rx, st.clone(), halt, Some(atx))
+        run_executor(Venue::PolymarketUs, 0.0, Some(lost), peers, rx, st.clone(), halt, Some(atx), None)
             .await;
 
         assert_eq!(st.failed.load(Ordering::Relaxed), 1, "the place did go, and did fail");
@@ -2917,7 +2940,7 @@ mod tests {
         drop(tx);
         let (atx, mut arx) = mpsc::channel(8);
         run_executor(Venue::Kalshi, 0.0, Some(sink), Arc::default(), rx, stats(),
-            Arc::new(Halt::default()), Some(atx)).await;
+            Arc::new(Halt::default()), Some(atx), None).await;
         let ack: serde_json::Value = serde_json::from_str(&arx.recv().await.unwrap().line).unwrap();
         assert_eq!(ack["kind"], "order_ack");
         let terminal = tokio::time::timeout(Duration::from_secs(2), arx.recv()).await.unwrap().unwrap();
@@ -2925,6 +2948,44 @@ mod tests {
         assert_eq!(terminal["kind"], "ioc_terminal");
         assert_eq!(terminal["order_id"], "t123");
         assert_eq!(terminal["cum_qty"], 3);
+    }
+
+    /// A PM-US maker the venue accepted a cancel for is read back, and what it
+    /// filled reaches the engine as a fill on the venue's id.
+    #[tokio::test]
+    async fn a_pmus_maker_cancel_is_followed_by_a_venue_read_of_its_fills() {
+        let sink = Arc::new(Recorder { terminal_filled: Some(7), ..Default::default() });
+        let (tx, rx) = mpsc::channel(8);
+        tx.send(place("q1")).await.unwrap();
+        tx.send(cancel("venue-q1")).await.unwrap();
+        drop(tx);
+        let (atx, mut arx) = mpsc::channel(16);
+        let watch = Arc::new(crate::maker_fills::MakerFills::default());
+        let reader = tokio::spawn(crate::maker_fills::run(
+            watch.clone(),
+            sink.clone() as Arc<dyn OrderSink>,
+            atx.clone(),
+        ));
+        run_executor(Venue::PolymarketUs, 0.0, Some(sink), Arc::default(), rx, stats(),
+            Arc::new(Halt::default()), Some(atx), Some(watch)).await;
+        let mut kinds = Vec::new();
+        let fill = loop {
+            let m = tokio::time::timeout(Duration::from_secs(2), arx.recv())
+                .await
+                .expect("the venue read reports within the first poll")
+                .expect("channel open");
+            let v: serde_json::Value = serde_json::from_str(&m.line).unwrap();
+            if v["kind"] == "fill" {
+                break v;
+            }
+            kinds.push(format!("{} {}", v["kind"].as_str().unwrap(), v["order_id"]));
+        };
+        reader.abort();
+        assert_eq!(fill["venue"], "polymarket_us");
+        assert_eq!(fill["order_id"], "venue-q1");
+        assert_eq!(fill["cum"], 7);
+        assert_eq!(fill["source"], "rest");
+        assert_eq!(kinds, [r#"order_ack "q1""#, "cancel_result null"], "after the cancel's answer");
     }
 
     #[tokio::test]

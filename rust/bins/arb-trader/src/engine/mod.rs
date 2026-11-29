@@ -702,6 +702,9 @@ struct Engine {
     /// beyond what an obligation owed. Both must stay 0.
     n_unattributed: u64,
     n_overhedge: u64,
+    /// PM-US maker fills `maker_fills` read from the venue before the ORDER
+    /// stream reported them.
+    n_pmus_recovered: u64,
     n_ack: u64,
     n_fill: u64,
     n_hedge: u64,
@@ -983,6 +986,7 @@ impl Engine {
             n_parked: 0,
             n_unattributed: 0,
             n_overhedge: 0,
+            n_pmus_recovered: 0,
             n_ack: 0,
             n_fill: 0,
             n_hedge: 0,
@@ -1927,6 +1931,23 @@ impl Engine {
             // above only says there was a window it could have happened in.
             // Not an error: nonzero is the repair working.
             "kalshi_fills_recovered": crate::fills::kalshi_fills_recovered(),
+            // PM-US maker fills the venue had and the ORDER stream had not yet
+            // delivered, read back by `maker_fills` and hedged. Nonzero is the
+            // repair working; it says the stream fell behind or lost a frame.
+            "pmus_fills_recovered": self.n_pmus_recovered,
+            // How old the newest execution the ORDER stream delivered is, and
+            // how far behind the venue its last frame arrived. Healthy is a
+            // second or two; past 30 s the stream's silence is not trusted and
+            // resting makers are listed every 5 s.
+            "pmus_order_stream_age_s": crate::fills::pmus_order_stream_age_s(),
+            "pmus_order_stream_lag_s": crate::fills::pmus_order_stream_lag_s(),
+            "pmus_order_stream_stale": crate::fills::pmus_order_stream_stale(),
+            // Fill events `maker_fills` sent (most restate the stream), makers
+            // whose fills it could not settle (must stay 0), and open-order
+            // listings the venue did not answer.
+            "pmus_maker_fills_reported": crate::maker_fills::reported(),
+            "pmus_maker_fills_unverified": crate::maker_fills::unverified(),
+            "pmus_maker_list_failures": crate::maker_fills::list_failures(),
             // ...and reconciliations that could not run at all: venue refused,
             // background budget spent, unparseable response, or a history
             // longer than the page cap. Must stay 0. While it rises the Kalshi

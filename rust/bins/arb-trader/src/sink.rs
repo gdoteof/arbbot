@@ -310,6 +310,13 @@ pub trait OrderSink: Send + Sync {
     fn filled_qty(&self, _order_id: &str) -> Result<i64, VenueError> {
         Err(VenueError::NotWired)
     }
+    /// See [`arb_venue::gateway::VenueGateway::resting_filled_qtys`]. Refuses
+    /// by default: an empty listing would read as "every order is gone".
+    fn resting_filled_qtys(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Option<i64>>, VenueError> {
+        Err(VenueError::NotWired)
+    }
     /// What that order actually traded AT — see
     /// [`arb_venue::gateway::VenueGateway::order_fill`].
     ///
@@ -401,6 +408,11 @@ where
     }
     fn filled_qty(&self, order_id: &str) -> Result<i64, VenueError> {
         VenueGateway::order_filled_qty(self, order_id)
+    }
+    fn resting_filled_qtys(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, Option<i64>>, VenueError> {
+        VenueGateway::resting_filled_qtys(self)
     }
     fn order_fill(&self, order_id: &str) -> Result<Option<arb_venue::resp::OrderFill>, VenueError> {
         VenueGateway::order_fill(self, order_id)

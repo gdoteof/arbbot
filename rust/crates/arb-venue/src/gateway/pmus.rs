@@ -371,6 +371,17 @@ impl<T: Transport> VenueGateway for PmusGateway<T> {
         Ok(self.open_orders()?.into_iter().map(|o| o.id).collect())
     }
 
+    fn resting_filled_qtys(&self) -> Result<BTreeMap<String, Option<i64>>, VenueError> {
+        Ok(self
+            .open_orders()?
+            .into_iter()
+            .map(|o| {
+                let cum = o.try_filled_qty();
+                (o.id, cum)
+            })
+            .collect())
+    }
+
     /// One idempotent call cancels every resting order (kill-switch sweep) —
     /// no pagination, unlike Kalshi.
     ///
