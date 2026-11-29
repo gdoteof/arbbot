@@ -18,13 +18,29 @@ use std::time::Duration;
 pub const GATEWAY_BASE: &str = "https://gateway.polymarket.us/v1";
 pub const WS_MARKETS_URL: &str = "wss://api.polymarket.us/v1/ws/markets";
 pub const WS_MARKETS_PATH: &str = "/v1/ws/markets";
-/// PM-US's market-data WS streams books for the first 750 subscribed markets
-/// and silently ignores the rest: they get one `[pmus-seed]` REST snapshot and
+/// One PM-US market-data socket streams books for its first 750 subscribed
+/// markets and silently ignores the rest: they get one `[pmus-seed]` REST snapshot and
 /// never move again. Measured, not documented — exactly 750 distinct markets
 /// on the tape on 09-21 and 09-26 against 1,689 subscribed, and the 09-24 boot
 /// logged "939 of 1689 … have no book after 45s". Order therefore decides who
 /// is live; see `registry_first`.
+///
+/// The cap is per CONNECTION, not per key or account: on 11-29 a second key
+/// streamed 750 markets on one socket and 300 more on another while the
+/// recorder's own socket held 750. See `shards`.
 pub const WS_MARKET_CAP: usize = 750;
+
+/// Split the subscription over enough sockets that no registry market is past a
+/// cap. Every socket but the last carries exactly `WS_MARKET_CAP`; the last
+/// takes all that is left, tag tail included. `slugs` is registry-first.
+pub fn shards(slugs: &[String], registry_len: usize) -> Vec<Vec<String>> {
+    let sockets = registry_len.div_ceil(WS_MARKET_CAP).max(1);
+    let (full, last) = slugs.split_at((sockets - 1) * WS_MARKET_CAP);
+    full.chunks(WS_MARKET_CAP)
+        .chain(std::iter::once(last))
+        .map(<[String]>::to_vec)
+        .collect()
+}
 
 /// Registry markets first, then the tag listing's remainder in its own order.
 /// Before this the registry extras were APPENDED, i.e. past the cap by
@@ -260,22 +276,25 @@ async fn seed_missing_books(core: &Core, catalog: &PmusCatalog, slugs: &[String]
     println!("[pmus-seed] seeded {ok} book(s), {failed} unavailable");
 }
 
-/// Keeps a flapping socket from stacking seed passes on top of each other.
-static SEEDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
+/// One socket of the PM-US feed. `conn` names it to `Liveness`.
 pub async fn ws_task(
     core: Arc<Core>,
     liveness: Arc<Liveness>,
     slugs: Vec<String>,
     signer: PmusSigner,
     catalog: Arc<PmusCatalog>,
+    conn: String,
 ) {
     let signer = Arc::new(signer);
-    reconnect_forever("pmus-ws", || {
+    // Keeps a flapping socket from stacking seed passes on top of each other.
+    let seeding = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tag = conn.replacen("polymarket_us-ws", "pmus-ws", 1);
+    reconnect_forever(&tag, || {
         // One seed pass per session: a reconnect starts a new session and a new
         // pass, which is the "failure recovery" half of the seeding contract.
         let (core, catalog, slugs) = (core.clone(), catalog.clone(), slugs.clone());
         let (liveness, signer) = (liveness.clone(), signer.clone());
+        let (seeding, conn) = (seeding.clone(), conn.clone());
         async move {
             use std::sync::atomic::Ordering::SeqCst;
             // SPAWNED, not selected. `tokio::select!` CANCELS the losing
@@ -287,14 +306,14 @@ pub async fn ws_task(
             // Caught live 2026-07-31 16:15, ~90 seconds after it shipped.
             //
             // The seed must simply run beside the read loop and end on its own.
-            if SEEDING.compare_exchange(false, true, SeqCst, SeqCst).is_ok() {
+            if seeding.compare_exchange(false, true, SeqCst, SeqCst).is_ok() {
                 let (c, cat, sl) = (core.clone(), catalog.clone(), slugs.clone());
                 tokio::spawn(async move {
                     seed_missing_books(&c, &cat, &sl).await;
-                    SEEDING.store(false, SeqCst);
+                    seeding.store(false, SeqCst);
                 });
             }
-            ws_session(&core, &liveness, &slugs, &signer).await
+            ws_session(&core, &liveness, &slugs, &signer, &conn).await
         }
     })
     .await
@@ -305,6 +324,7 @@ async fn ws_session(
     liveness: &Liveness,
     slugs: &[String],
     signer: &PmusSigner,
+    conn: &str,
 ) -> Result<()> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::Message;
@@ -320,9 +340,10 @@ async fn ws_session(
     }
     let (mut ws, _) = tokio_tungstenite::connect_async(req).await?;
     // chunked subscriptions: unknown venue-side caps on marketSlugs per
-    // request — several smaller subscriptions avoid silent partial coverage
+    // request — several smaller subscriptions avoid silent partial coverage.
+    // Ids carry the socket's name: every socket shares one key.
     for (i, chunk) in slugs.chunks(150).enumerate() {
-        let base = i * 150;
+        let base = format!("{conn}:{}", i * 150);
         let sub = |req_id: String, sub_type: &str| {
             json!({"subscribe": {"requestId": req_id, "subscriptionType": sub_type,
                                   "marketSlugs": chunk}})
@@ -331,7 +352,11 @@ async fn ws_session(
         ws.send(Message::Text(sub(format!("book{base}"), "SUBSCRIPTION_TYPE_MARKET_DATA"))).await?;
         ws.send(Message::Text(sub(format!("tape{base}"), "SUBSCRIPTION_TYPE_TRADE"))).await?;
     }
-    liveness.beat("polymarket_us-ws");
+    // The venue answers a subscription with a book per market. Until the first
+    // one arrives the socket is not live: one that is open but ignored, or
+    // accepted and closed again every few seconds, would otherwise beat on its
+    // heartbeats while its markets freeze.
+    let mut streaming = false;
     let mut seq = SeqCounter::default();
     let mut last_frame = tokio::time::Instant::now();
     loop {
@@ -349,13 +374,19 @@ async fn ws_session(
             Ok(Some(f)) => f?,
         };
         last_frame = tokio::time::Instant::now();
-        liveness.beat("polymarket_us-ws");
+        if streaming {
+            liveness.beat(conn);
+        }
         let text = match frame {
             tokio_tungstenite::tungstenite::Message::Text(t) => t,
             tokio_tungstenite::tungstenite::Message::Binary(b) => String::from_utf8_lossy(&b).into_owned(),
             _ => continue,
         };
         if let Ok(msg) = serde_json::from_str::<Value>(&text) {
+            if !streaming && msg.get("marketData").is_some() {
+                streaming = true;
+                liveness.beat(conn);
+            }
             for ev in parse_ws_message(&msg, &mut seq) {
                 core.on_event(&ev);
             }
@@ -571,6 +602,61 @@ mod tests {
         assert_eq!(out.iter().filter(|x| *x == "reg-listed").count(), 1);
         assert_eq!(out[2], "tag-0", "tag remainder keeps the listing's order");
         assert!(out[..WS_MARKET_CAP].iter().any(|x| x == "reg-untagged"));
+    }
+
+    /// A socket that answers with heartbeats but no book is not live, and one
+    /// book makes it so.
+    #[tokio::test]
+    async fn a_socket_beats_only_once_its_books_arrive() {
+        use arb_tape::broadcast::{Broadcaster, MAX_BUFFER};
+        use arb_tape::writer::JsonlWriter;
+        use tokio_tungstenite::tungstenite::Message;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        std::env::set_var("ARBBOT_WS_PMUS", format!("ws://{}", listener.local_addr().expect("addr")));
+        let (send_book, mut book_wanted) = tokio::sync::mpsc::channel::<()>(1);
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.expect("accept");
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.expect("handshake");
+            loop {
+                tokio::select! {
+                    Some(()) = book_wanted.recv() => {
+                        let md = json!({"marketData": {"marketSlug": "m-1", "bids": [], "offers": []}});
+                        ws.send(Message::Text(md.to_string())).await.expect("book");
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(50)) => {
+                        ws.send(Message::Text(r#"{"heartbeat":{}}"#.into())).await.expect("heartbeat");
+                    }
+                }
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("arb-pmus-beat-{}", std::process::id()));
+        let core = Arc::new(Core::new(JsonlWriter::new(&dir).expect("writer"), Broadcaster::new(MAX_BUFFER)));
+        let liveness = Arc::new(Liveness::new(30.0));
+        liveness.expect("v-ws");
+        let signer = PmusSigner::new("kid".into(), &base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD, [7u8; 32])).expect("signer");
+        let (c, l) = (core.clone(), liveness.clone());
+        tokio::spawn(async move { ws_session(&c, &l, &["m-1".to_string()], &signer, "v-ws").await });
+
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(liveness.check().get("v-ws"), None, "heartbeats alone must not make the socket live");
+        send_book.send(()).await.expect("ask for a book");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(liveness.check().get("v-ws"), Some(&false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_registry_market_gets_a_socket_with_room_for_it() {
+        let slugs: Vec<String> = (0..2500).map(|i| format!("m-{i}")).collect();
+        for (registry_len, sockets) in [(0, 1), (750, 1), (751, 2), (1500, 2), (1600, 3)] {
+            let out = shards(&slugs, registry_len);
+            assert_eq!(out.len(), sockets, "registry_len={registry_len}");
+            assert_eq!(out.concat(), slugs, "each market on exactly one socket, order kept");
+            assert!(out[..sockets - 1].iter().all(|s| s.len() == WS_MARKET_CAP));
+            assert!(registry_len <= sockets * WS_MARKET_CAP, "a registry market is past its cap");
+        }
     }
 
     #[test]

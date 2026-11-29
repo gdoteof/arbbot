@@ -249,20 +249,19 @@ async fn main() -> Result<()> {
             );
         }
         pmus_slugs = pmus::registry_first(&registry_pmus, &pmus_slugs);
-        if pmus_slugs.len() > pmus::WS_MARKET_CAP {
+        let streamed: usize = pmus::shards(&pmus_slugs, registry_pmus.len())
+            .iter()
+            .map(|s| s.len().min(pmus::WS_MARKET_CAP))
+            .sum();
+        if pmus_slugs.len() > streamed {
             eprintln!(
-                "[recorder] WARNING polymarket_us: {} markets subscribed but the venue streams \
-                 only the first {}; the last {} get one REST seed and then FREEZE. The {} \
-                 registry market(s) are subscribed first{}",
+                "[recorder] WARNING polymarket_us: {} markets subscribed but each socket streams \
+                 only its first {}; the last {} get one REST seed and then FREEZE. All {} \
+                 registry market(s) are inside the caps",
                 pmus_slugs.len(),
                 pmus::WS_MARKET_CAP,
-                pmus_slugs.len() - pmus::WS_MARKET_CAP,
+                pmus_slugs.len() - streamed,
                 registry_pmus.len(),
-                if registry_pmus.len() > pmus::WS_MARKET_CAP {
-                    " — and THEY EXCEED THE CAP, so registry markets will freeze"
-                } else {
-                    ""
-                }
             );
         }
     }
@@ -363,19 +362,32 @@ async fn main() -> Result<()> {
         };
         match (us_id, us_key) {
             (Some(kid), Some(key)) => {
-                let signer = sign::PmusSigner::new(kid, &key)?;
+                let shards = pmus::shards(&pmus_slugs, registry_pmus.len());
                 println!(
-                    "polymarket_us: real-time WS {} markets (tags={:?})",
+                    "polymarket_us: real-time WS {} markets on {} socket(s) (tags={:?})",
                     pmus_slugs.len(),
+                    shards.len(),
                     cfg.polymarket_us_tags
                 );
-                tasks.push(tokio::spawn(pmus::ws_task(
-                    core.clone(),
-                    liveness.clone(),
-                    pmus_slugs.clone(),
-                    signer,
-                    pmus_catalog.clone(),
-                )));
+                let conns: Vec<String> = (0..shards.len())
+                    .map(|i| match i {
+                        0 => "polymarket_us-ws".to_owned(),
+                        _ => format!("polymarket_us-ws#{i}"),
+                    })
+                    .collect();
+                // All of them before any can beat, or the first one up would
+                // report the venue healthy alone.
+                conns.iter().for_each(|c| liveness.expect(c));
+                for (slugs, conn) in shards.into_iter().zip(conns) {
+                    tasks.push(tokio::spawn(pmus::ws_task(
+                        core.clone(),
+                        liveness.clone(),
+                        slugs,
+                        sign::PmusSigner::new(kid.clone(), &key)?,
+                        pmus_catalog.clone(),
+                        conn,
+                    )));
+                }
             }
             _ => {
                 println!(
