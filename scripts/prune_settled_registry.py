@@ -8,9 +8,10 @@ else ever removes one. A relationship moves only when ALL of these hold:
   * every Kalshi leg is `finalized` (paid), or the venue no longer lists it
     (absent from /markets and /markets/{t} answers 404);
   * every PM-US leg is MARKET_STATUS_RESOLVED (/market/slug/{slug});
-  * the ledger holds no open lot for it (corrections applied, unwinds netted);
-  * the ledger has no entry for it in the last --keep-days (default 28, the
-    arb-exitability window, which calibrates on our own lots).
+  * the ledger holds no open lot for it (corrections applied, unwinds netted).
+
+arb-exitability reads the archive beside the registry, so moving a pair keeps our
+lots on it in that fit.
 
 Entries move as text, so every entry that stays is byte-identical. The result is
 checked by re-parsing both files before anything is written.
@@ -81,8 +82,8 @@ def pmus_resolved(slugs):
     return out
 
 
-def ledger_holds(path, keep_days):
-    """(ids with an open lot, ids with an entry in the last keep_days)."""
+def ledger_open(path):
+    """ids with an open lot."""
     recs = [json.loads(line) for line in open(path) if line.strip()]
     fixes = defaultdict(dict)
     for r in recs:
@@ -94,17 +95,14 @@ def ledger_holds(path, keep_days):
     for r in recs:
         if r.get("status") == "unwound" and r.get("closes_ts") is not None:
             unwound[(r["relationship_id"], r["closes_ts"])] += float(r.get("qty") or 0)
-    open_ids, recent_ids = set(), set()
-    cutoff = time.time() - keep_days * 86400
+    open_ids = set()
     for r in recs:
         rid, ts = r.get("relationship_id"), r.get("ts")
         if r.get("status") != "open" or not rid or ts is None:
             continue
         if float(r.get("qty") or 0) - unwound[(rid, ts)] > 1e-9:
             open_ids.add(rid)
-        if ts >= cutoff:
-            recent_ids.add(rid)
-    return open_ids, recent_ids
+    return open_ids
 
 
 def split(text):
@@ -120,7 +118,6 @@ def main():
     ap.add_argument("--registry", default="config/registry.yaml")
     ap.add_argument("--archive", default="config/registry-settled.yaml")
     ap.add_argument("--ledger", default="data/exec/trades.jsonl")
-    ap.add_argument("--keep-days", type=int, default=28)
     ap.add_argument("--write", action="store_true")
     a = ap.parse_args()
 
@@ -143,13 +140,12 @@ def main():
     settled = [r["id"] for r in k_settled
                if all(l["market_id"] in p_done for l in r["legs"] if l["venue"] == "polymarket_us")]
 
-    open_ids, recent_ids = ledger_holds(a.ledger, a.keep_days)
+    open_ids = ledger_open(a.ledger)
     held = [i for i in settled if i in open_ids]
-    recent = [i for i in settled if i in recent_ids and i not in open_ids]
-    move = set(settled) - open_ids - recent_ids
+    move = set(settled) - open_ids
 
     print(f"registry {len(rels)} | settled on every leg {len(settled)} | "
-          f"kept, open lot {len(held)} | kept, entry in last {a.keep_days}d {len(recent)} | move {len(move)}")
+          f"kept, open lot {len(held)} | move {len(move)}")
     for i in held:
         print(f"  kept (open lot): {i}")
     if not move:
