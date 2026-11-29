@@ -181,8 +181,9 @@ pub(super) fn book_basket(
 enum FillArm {
     /// Discharged (part of) a hedge obligation.
     Hedge,
-    /// Belongs to a maker order of ours — a new fill or a replayed duplicate.
-    Maker,
+    /// Belongs to a maker order of ours: a new fill (`minted`) or a replayed
+    /// duplicate.
+    Maker { minted: bool },
     /// Belongs to no order we know; held for its `order_ack`.
     Unattributed,
     /// Belongs to an order this process placed OUTSIDE the engine — the maker
@@ -591,11 +592,11 @@ impl Engine {
                         }
                         self.drain_intents(Option::<&Rel>::None);
                     }
-                    FillArm::Maker
+                    FillArm::Maker { minted: true }
                 }
                 // Duplicate / stale / replayed report for an order we know:
                 // idempotent by construction, nothing to do.
-                arb_core::fill::FillOutcome::Seen => FillArm::Maker,
+                arb_core::fill::FillOutcome::Seen => FillArm::Maker { minted: false },
                 arb_core::fill::FillOutcome::Unknown => {
                     // OURS, BUT NOT THIS ENGINE'S. `maker_exit` and `positions`
                     // place straight on the sink, so nothing here will ever be
@@ -764,8 +765,18 @@ impl Engine {
         let now = ts_local_ns as f64 / 1e9;
         let arm =
             self.attribute_fill(&oid, cum, venue, market_id, now, std::time::Instant::now());
-        if matches!(arm, FillArm::Maker) {
+        if matches!(arm, FillArm::Maker { .. }) {
             self.n_fill += 1;
+        }
+        if matches!(arm, FillArm::Maker { minted: true })
+            && v.get("source").and_then(|s| s.as_str()) == Some("rest")
+        {
+            self.n_pmus_recovered += 1;
+            eprintln!(
+                "[fill] RECOVERED {cum}x cumulative on {} {market_id} order {reported} from                  the venue — the ORDER stream had not delivered it. Hedging now.                  pmus_fills_recovered={}",
+                venue.as_str(),
+                self.n_pmus_recovered
+            );
         }
         if !matches!(arm, FillArm::Hedge) {
             self.last_now = now;
@@ -1102,6 +1113,65 @@ mod attribute_fill_tests {
         assert_eq!((p.owed, p.filled), (5, 0));
         assert_eq!(p.maker_order_id, "m1", "credited to the maker order, not to the venue id");
         assert_eq!(e.venue_oid.get("BH8H83AY09NG").map(String::as_str), Some("m1"));
+    }
+
+    /// A PM-US maker the engine has cancelled, as `maker_fills` finds it: the
+    /// venue accepted the cancel, and it had already filled.
+    fn cancelled_pmus_maker() -> Engine {
+        let mut e = test_engine(test_cfg());
+        let anchor = HedgeAnchor {
+            venue: Venue::Kalshi,
+            market_id: "KXTEST".into(),
+            side: BookSide::Bid,
+            price: "0.40".into(),
+        };
+        e.fills.register_order("m1", "will-x", 20, Some(anchor));
+        e.order_rel.insert(
+            "m1".into(),
+            MakerOrder { venue: "polymarket_us".into(), market_id: "will-x".into(), ..maker_order() },
+        );
+        e.on_order_ack(&json!({"order_id": "m1", "venue_order_id": "E16997Z00000"}), 1_000_000_000);
+        e.fills.observe_cancel("m1");
+        e.on_cancel_result(&json!({"kind": "cancel_result", "venue": "polymarket_us",
+            "market_id": "will-x", "venue_order_id": "E16997Z00000", "attempt": 1, "ok": true}));
+        e
+    }
+
+    fn pmus_fill(cum: i64, source: Option<&str>) -> serde_json::Value {
+        let mut v = json!({"kind": "fill", "venue": "polymarket_us", "market_id": "will-x",
+            "order_id": "E16997Z00000", "cum": cum});
+        if let Some(s) = source {
+            v["source"] = json!(s);
+        }
+        v
+    }
+
+    /// The 2026-11-29 sequence with the venue read in place: ack, accepted
+    /// cancel, then the fill read back from REST. One obligation for all of it,
+    /// counted as recovered, and the stream's late frame changes nothing.
+    #[test]
+    fn a_fill_read_after_a_cancel_hedges_once_and_the_late_frame_is_a_no_op() {
+        let mut e = cancelled_pmus_maker();
+        e.on_fill(&pmus_fill(20, Some("rest")), Venue::PolymarketUs, "will-x", 2_000_000_000);
+        assert_eq!(e.pending_hedges.len(), 1, "the fill a cancel ack hid is hedged");
+        let p = e.pending_hedges.values().next().expect("the obligation");
+        assert_eq!((p.owed, p.maker_order_id.as_str()), (20, "m1"));
+        assert_eq!(e.n_pmus_recovered, 1);
+
+        e.on_fill(&pmus_fill(20, None), Venue::PolymarketUs, "will-x", 3_000_000_000);
+        assert_eq!(e.pending_hedges.len(), 1, "the backlog frame is the same 20");
+        assert_eq!(e.pending_hedges.values().next().map(|p| p.owed), Some(20));
+        assert_eq!(e.n_pmus_recovered, 1);
+    }
+
+    /// When the stream was first, the venue read restates it and is not counted.
+    #[test]
+    fn a_venue_read_behind_the_stream_is_not_counted_as_recovered() {
+        let mut e = cancelled_pmus_maker();
+        e.on_fill(&pmus_fill(20, None), Venue::PolymarketUs, "will-x", 2_000_000_000);
+        e.on_fill(&pmus_fill(20, Some("rest")), Venue::PolymarketUs, "will-x", 3_000_000_000);
+        assert_eq!(e.pending_hedges.len(), 1);
+        assert_eq!(e.n_pmus_recovered, 0);
     }
 
     /// I1/I2 through the engine rather than through the arithmetic. A 10-lot

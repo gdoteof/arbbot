@@ -33,12 +33,105 @@ use crate::feed::FeedMsg;
 use arb_core::clock::now_ns;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Instant;
 use tokio::sync::mpsc::Sender;
 
 const PMUS_WS: &str = "wss://api.polymarket.us/v1/ws/private";
 const PMUS_WS_PATH: &str = "/v1/ws/private";
+
+/// When a PM-US id was minted, in unix milliseconds.
+///
+/// PM-US ids are time-ordered: the first 7 characters are Crockford base32
+/// counting 4 ms ticks from 2025-01-01T00:00:00Z. Undocumented, so it is
+/// checked rather than assumed: on 2026-11-29 three order ids decoded to their
+/// orders' REST `createTime` within 4 ms, across a 17-hour span. An execution
+/// id is minted when the execution happens, which makes it the frame's own
+/// timestamp. Anything that is not 7 Crockford characters is `None`, which
+/// reads as "no evidence the stream is current".
+pub(crate) fn pmus_id_time_ms(id: &str) -> Option<i64> {
+    const EPOCH_MS: i64 = 1_735_689_600_000;
+    const TICK_MS: i64 = 4;
+    let head = id.get(..7)?;
+    let mut ticks: i64 = 0;
+    for b in head.bytes() {
+        let d = match b {
+            b'0'..=b'9' => b - b'0',
+            b'A'..=b'H' => b - b'A' + 10,
+            b'J' | b'K' => b - b'J' + 18,
+            b'M' | b'N' => b - b'M' + 20,
+            b'P'..=b'T' => b - b'P' + 22,
+            b'V'..=b'Z' => b - b'V' + 27,
+            _ => return None,
+        };
+        ticks = ticks * 32 + i64::from(d);
+    }
+    Some(EPOCH_MS + ticks * TICK_MS)
+}
+
+/// The newest execution time (unix ms) the PM-US ORDER stream has delivered to
+/// this process. 0 = none yet.
+static PMUS_STREAM_NEWEST_MS: AtomicI64 = AtomicI64::new(0);
+/// How old the last frame's execution was when it arrived, in ms. -1 = none yet.
+static PMUS_STREAM_LAG_MS: AtomicI64 = AtomicI64::new(-1);
+
+/// How far behind the venue the ORDER stream may be before its silence about
+/// an order stops counting as "no fill".
+///
+/// Measured against the first frame of every connect from 11-27 to 11-29: a
+/// healthy stream delivers within 1.4 s (50 connects); the degraded episodes
+/// ran 34 s to 5.3 h behind. 30 s sits between the two.
+pub(crate) const PMUS_STREAM_STALE_MS: i64 = 30_000;
+
+fn wall_ms() -> i64 {
+    now_ns() / 1_000_000
+}
+
+/// The execution time (unix ms) an ORDER-stream frame carries in its
+/// execution id. A time more than a minute ahead of `now_ms` is a decoding we
+/// cannot trust, not a fresh stream.
+fn pmus_frame_exec_ms(raw: &str, now_ms: i64) -> Option<i64> {
+    let msg: Value = serde_json::from_str(raw).ok()?;
+    let id = msg.get("orderSubscriptionUpdate")?.get("execution")?.get("id")?.as_str()?;
+    pmus_id_time_ms(id).filter(|t| *t <= now_ms + 60_000)
+}
+
+/// Record one ORDER-stream frame's execution time. Returns its lag in ms.
+fn note_pmus_frame(raw: &str, now_ms: i64) -> Option<i64> {
+    let t = pmus_frame_exec_ms(raw, now_ms)?;
+    PMUS_STREAM_NEWEST_MS.fetch_max(t, Ordering::Relaxed);
+    let lag = now_ms - t;
+    PMUS_STREAM_LAG_MS.store(lag, Ordering::Relaxed);
+    Some(lag)
+}
+
+/// Stale unless the newest execution delivered is within the threshold.
+fn stream_stale_at(newest_ms: i64, now_ms: i64) -> bool {
+    newest_ms <= 0 || now_ms - newest_ms > PMUS_STREAM_STALE_MS
+}
+
+/// How long ago, in seconds, the newest execution the ORDER stream has
+/// delivered happened. `None` before the first decodable frame.
+///
+/// One number covers the three ways the stream goes blind. It lags (old frames
+/// do not move it), it goes silent, or the socket dies. On a quiet account it
+/// also grows, which costs a REST poll and nothing else.
+pub fn pmus_order_stream_age_s() -> Option<f64> {
+    let newest = PMUS_STREAM_NEWEST_MS.load(Ordering::Relaxed);
+    (newest > 0).then(|| (wall_ms() - newest) as f64 / 1000.0)
+}
+
+/// The last frame's lag at receipt, in seconds. `None` before the first.
+pub fn pmus_order_stream_lag_s() -> Option<f64> {
+    let lag = PMUS_STREAM_LAG_MS.load(Ordering::Relaxed);
+    (lag >= 0).then(|| lag as f64 / 1000.0)
+}
+
+/// Whether the ORDER stream's silence about a resting order can be trusted.
+/// Before the first frame it cannot.
+pub fn pmus_order_stream_stale() -> bool {
+    stream_stale_at(PMUS_STREAM_NEWEST_MS.load(Ordering::Relaxed), wall_ms())
+}
 
 /// Translate one PM-US private frame into a `fill` line, or `None` if it is not
 /// a fill we can act on.
@@ -122,10 +215,25 @@ pub async fn pmus_fill_feed(key_id: String, secret_b64: String, tx: Sender<FeedM
             // connection: a drop "after 0 frame(s)" is a feed that never
             // delivered, which otherwise looks exactly like a quiet book.
             let mut frames: u64 = 0;
+            let mut lagging = false;
             while let Some(frame) = ws.next().await {
                 let msg = frame.map_err(|e| format!("read after {frames} frame(s): {e}"))?;
                 let Message::Text(raw) = msg else { continue };
                 frames += 1;
+                let lag = note_pmus_frame(&raw, wall_ms());
+                // Said on each change, so the journal dates every episode.
+                if let Some(lag) = lag {
+                    let now_lagging = lag > PMUS_STREAM_STALE_MS;
+                    if now_lagging != lagging {
+                        eprintln!(
+                            "[fills] polymarket_us ORDER stream {} — frame {frames} is {:.1}s \
+                             behind the venue",
+                            if now_lagging { "is LAGGING; resting PM-US fills now come from REST" } else { "caught up" },
+                            lag as f64 / 1000.0
+                        );
+                        lagging = now_lagging;
+                    }
+                }
                 let fill = pmus_fill_line(&raw);
                 if frames == 1 || (fill.is_none() && raw.to_ascii_lowercase().contains("error")) {
                     eprintln!(
@@ -145,17 +253,14 @@ pub async fn pmus_fill_feed(key_id: String, secret_b64: String, tx: Sender<FeedM
 
         match attempt.await {
             Ok(()) => return,
-            // No gap counter here, and that is a judgement rather than an
-            // oversight: PM-US sends the venue's own cumulative `cumQuantity`,
-            // so the next frame for an order carries the full total and a gap
-            // heals itself — the asymmetry that makes `kalshi_fill_gaps()`
-            // necessary on the other feed. It heals only if a next frame comes,
-            // though: if the gap contains an order's LAST fill, nothing later
-            // restates it and those contracts are as naked as Kalshi's. A gauge
-            // that fires on every reconnect while being wrong about it almost
-            // every time is the noise that gets a real alarm muted, so the
-            // terminal case is left to arbbot-hedge.timer's venue-truth read
-            // (see `kalshi_fill_gaps`), which covers both venues.
+            // No gap counter here. PM-US sends the venue's own cumulative
+            // `cumQuantity`, so the next frame for an order restates the total
+            // and a gap heals itself. A gap holding an order's LAST fill does
+            // not, and neither does a stream that serves a stale backlog
+            // (2026-11-29: each reconnect began hours behind). Both are
+            // covered by `maker_fills`, which reads venue truth for every
+            // resting maker this process placed: after each cancel, and on a
+            // poll that tightens while `pmus_order_stream_stale()`.
             Err(e) => eprintln!("[fills] polymarket_us dropped ({e}); reconnecting in 2s"),
         }
         if tx.is_closed() {
@@ -233,6 +338,38 @@ mod tests {
             assert_eq!(serde_json::from_str::<Value>(&line).unwrap()["cum"], want);
         }
         assert!(pmus_fill_line(&frame("EXECUTION_TYPE_PARTIAL_FILL", "0.6")).is_none());
+    }
+
+    /// The time prefix of an order whose REST `createTime` was
+    /// 2026-11-29T19:15:43.231Z. The characters after the first 7 are not time.
+    #[test]
+    fn a_pmus_id_carries_the_time_it_was_minted() {
+        let t = pmus_id_time_ms("E16997Z00000").expect("decodes");
+        assert!((t - 1_795_979_743_231).abs() < 4, "{t}");
+        for bad in ["", "E1699", "E1699IZ00000", "e16997z00000", "E1699-Z00000"] {
+            assert_eq!(pmus_id_time_ms(bad), None, "{bad:?}");
+        }
+    }
+
+    /// Shaped like the first frame of the 14:15:19 EST connect on 2026-11-29,
+    /// with that frame's execution time. It was 2121 s old on arrival.
+    const STALE_FRAME: &str = r#"{"requestId":"orders", "subscriptionType":"SUBSCRIPTION_TYPE_ORDER", "orderSubscriptionUpdate":{"execution":{"id":"E15RXHT00000", "order":{"id":"E15RSXF00000", "marketSlug":"will-x", "side":"ORDER_SIDE_SELL"}}}}"#;
+    const ARRIVED_MS: i64 = 1_795_979_719_391;
+
+    #[test]
+    fn a_backlog_frame_reads_as_stale_and_a_current_one_does_not() {
+        let t = pmus_frame_exec_ms(STALE_FRAME, ARRIVED_MS).expect("an execution id");
+        assert_eq!((ARRIVED_MS - t) / 1000, 2121);
+        assert!(stream_stale_at(t, ARRIVED_MS), "35 minutes behind");
+        assert!(!stream_stale_at(ARRIVED_MS - 1_400, ARRIVED_MS), "the healthy worst case");
+        assert!(stream_stale_at(ARRIVED_MS - 1_400, ARRIVED_MS + 31_000), "then silence");
+        assert!(stream_stale_at(0, ARRIVED_MS), "no frame yet is not evidence");
+    }
+
+    #[test]
+    fn a_frame_from_the_future_is_not_evidence_of_freshness() {
+        assert_eq!(pmus_frame_exec_ms(STALE_FRAME, 1_795_977_598_184 - 61_000), None);
+        assert_eq!(pmus_frame_exec_ms(r#"{"heartbeat":1}"#, ARRIVED_MS), None);
     }
 
     #[test]
