@@ -306,10 +306,12 @@ pub async fn run(watch: Arc<MakerFills>, sink: Arc<dyn OrderSink>, acks: Sender<
         let stale = crate::fills::pmus_order_stream_stale();
         if was_stale != Some(stale) {
             eprintln!(
-                "[fills] polymarket_us ORDER stream {} (newest execution {}s old) — resting \
-                 PM-US makers are listed every {}s",
+                "[fills] polymarket_us ORDER stream {} ({}) — resting PM-US makers are \
+                 listed every {}s",
                 if stale { "STALE" } else { "current" },
-                crate::fills::pmus_order_stream_age_s().map_or("unknown".into(), |a| format!("{a:.0}")),
+                crate::fills::pmus_order_stream_age_s().map_or("no execution delivered yet".into(), |a| {
+                    format!("newest execution {a:.0}s old")
+                }),
                 if stale { STALE_POLL } else { BACKSTOP_POLL }.as_secs()
             );
         }
