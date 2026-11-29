@@ -193,6 +193,10 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-taipei-26", "2026-12-01", true),
     ("xvus-lahouse-26", "2026-12-15", true),
     ("xvus-chimayor-27", "2027-04-09", true),
+    // The 32nd Critics Choice Awards are 2027-01-03 (nominations 12-04), dated
+    // the day after. The Q4 GDP advance estimate takes its release day.
+    ("xvus-cca-27", "2027-01-04", true),
+    ("xvus-gdp-26q4", "2027-01-28", true),
     // November 3 midterms. Both venues settle on media calls (Kalshi at 4 of 8
     // designated sources, PM-US on tertiary-source consensus), so the hold is
     // days, not the January swearing-in Kalshi's expiry reads as. Dated three
@@ -440,6 +444,12 @@ mod tests {
         assert_eq!(resolve_date("xvus-gashi-26-gt4p6"), Some(("2027-01-01", false)));
         assert_eq!(resolve_date("xvus-bestai-26dec-anthropic"), Some(("2027-01-05", true)));
         assert_eq!(resolve_date("xvus-oscars-bestactor-27-mattdamon"), Some(("2027-03-16", true)));
+    }
+
+    #[test]
+    fn the_families_added_on_11_29_resolve() {
+        assert_eq!(resolve_date("xvus-cca-27-bestpic-theodyssey"), Some(("2027-01-04", true)));
+        assert_eq!(resolve_date("xvus-gdp-26q4-gt3p5"), Some(("2027-01-28", true)));
     }
 
     /// Every family onboarded 2026-11-20 is dated, and the families it extends

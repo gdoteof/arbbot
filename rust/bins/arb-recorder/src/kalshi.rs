@@ -343,7 +343,8 @@ fn ws_subscribe_frame(tickers: &[String]) -> String {
 /// tickers in one burst would block the WS read for ~19s, so the universe is
 /// covered a slice at a time: every `RESNAP_TICK_S` a twentieth of it is
 /// refreshed, which keeps the blocking window short while still bounding every
-/// book's age at `RESNAP_FULL_S`. Same reasoning as pacing the broadcaster's
+/// book's age at `RESNAP_FULL_S` (up to `RESNAP_CHUNKS * RESNAP_MAX_BATCH`
+/// tickers; past that the bound grows with the universe). Same reasoning as pacing the broadcaster's
 /// rebroadcast — a periodic burst sized like the whole universe is a burst that
 /// hurts.
 ///
@@ -360,15 +361,19 @@ fn ws_subscribe_frame(tickers: &[String]) -> String {
 const RESNAP_FULL_S: u64 = 600;
 const RESNAP_CHUNKS: usize = 20;
 const RESNAP_TICK_S: u64 = RESNAP_FULL_S / RESNAP_CHUNKS as u64;
+/// The slice size of an 822-ticker universe, the largest measured. Past
+/// `RESNAP_CHUNKS` times this, a full cycle takes longer than `RESNAP_FULL_S`
+/// rather than sending more requests per tick.
+const RESNAP_MAX_BATCH: usize = 42;
 
 /// How many tickers one resnapshot tick refreshes. Rounds UP, so `RESNAP_CHUNKS`
-/// ticks always cover the whole universe rather than leaving a remainder that
-/// never gets swept.
+/// ticks cover a universe below the cap rather than leaving a remainder that
+/// never gets swept; above it the cursor carries on into further ticks.
 fn resnap_batch(total: usize, chunks: usize) -> usize {
     if total == 0 {
         return 0;
     }
-    total.div_ceil(chunks.max(1))
+    total.div_ceil(chunks.max(1)).min(RESNAP_MAX_BATCH)
 }
 
 /// One slice of the integrity sweep: `resnap_batch` tickers from `cursor`,
@@ -1044,7 +1049,7 @@ mod tests {
     /// exists to end. 191 tickers over 10 chunks is 20 per tick, not 19.
     #[test]
     fn a_full_cycle_refreshes_every_ticker() {
-        for total in [1usize, 7, 10, 11, 191, 1109] {
+        for total in [1usize, 7, 10, 11, 191, 822] {
             let batch = resnap_batch(total, RESNAP_CHUNKS);
             let mut seen = vec![false; total];
             let mut cursor = 0usize;
@@ -1079,6 +1084,20 @@ mod tests {
             normalize_ws_trade(&msg, 1).is_none(),
             "a trade whose count is not a decimal must not reach the tape at all"
         );
+    }
+
+    /// The slice runs inline in the WS read loop and draws on the public REST
+    /// budget, so a larger universe takes longer to cover and never asks harder.
+    #[test]
+    fn a_slice_never_grows_past_the_measured_size() {
+        assert_eq!(resnap_batch(822, RESNAP_CHUNKS), 42);
+        assert_eq!(resnap_batch(1850, RESNAP_CHUNKS), RESNAP_MAX_BATCH);
+        let (total, batch) = (1850usize, resnap_batch(1850, RESNAP_CHUNKS));
+        let mut seen = vec![false; total];
+        for i in 0..total.div_ceil(batch) * batch {
+            seen[i % total] = true;
+        }
+        assert!(seen.iter().all(|s| *s), "every ticker is still reached");
     }
 
     /// The blocking window is what makes this safe to run inline in the WS read

@@ -16,6 +16,7 @@ pub struct Liveness {
 
 #[derive(Default)]
 struct LivenessInner {
+    expected: Vec<(String, Instant)>,
     last: HashMap<String, Instant>,
     stale_seconds: HashMap<String, f64>,
 }
@@ -28,6 +29,13 @@ impl Liveness {
         }
     }
 
+    /// Declare a socket before it first connects. Until it has beaten, its venue
+    /// key is withheld, which the trader reads as stale; past three stale windows
+    /// it is reported stale, so the alert and the stale-seconds count see it.
+    pub fn expect(&self, conn: &str) {
+        self.inner.lock().expect("liveness lock").expected.push((conn.to_owned(), Instant::now()));
+    }
+
     pub fn beat(&self, conn: &str) {
         self.inner.lock().expect("liveness lock").last.insert(conn.to_owned(), Instant::now());
     }
@@ -36,11 +44,28 @@ impl Liveness {
         let mut inner = self.inner.lock().expect("liveness lock");
         let now = Instant::now();
         let stale_after = self.stale_after;
-        let statuses: HashMap<String, bool> = inner
-            .last
-            .iter()
-            .map(|(c, t)| (c.clone(), now.duration_since(*t) > stale_after))
-            .collect();
+        // `venue-ws#1` is a further socket of `venue-ws`: the venue key is
+        // stale when any of its sockets is.
+        let venue = |c: &str| c.split('#').next().unwrap_or(c).to_owned();
+        let mut statuses: HashMap<String, bool> = HashMap::new();
+        for (c, t) in &inner.last {
+            *statuses.entry(venue(c)).or_insert(false) |= now.duration_since(*t) > stale_after;
+        }
+        let mut withheld = Vec::new();
+        for (c, since) in &inner.expected {
+            if !inner.last.contains_key(c) {
+                if now.duration_since(*since) > stale_after * 3 {
+                    statuses.insert(venue(c), true);
+                } else {
+                    withheld.push(venue(c));
+                }
+            }
+        }
+        for v in withheld {
+            if statuses.get(&v) != Some(&true) {
+                statuses.remove(&v);
+            }
+        }
         for (conn, stale) in &statuses {
             if *stale {
                 *inner.stale_seconds.entry(conn.clone()).or_insert(0.0) += 1.0;
@@ -99,5 +124,47 @@ pub async fn health_task(
         {
             let _ = writeln!(f, "{line}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The trader reads one key per venue and treats an absent one as stale, so
+    /// a venue fed by several sockets must not let a live one speak for a dead one.
+    #[test]
+    fn a_venue_key_waits_for_every_socket_and_goes_stale_with_any() {
+        let l = Liveness::new(0.5);
+        l.expect("v-ws");
+        l.expect("v-ws#1");
+        l.beat("v-ws");
+        l.beat("other-ws");
+        let first = l.check();
+        assert_eq!(first.get("v-ws"), None, "one socket has never connected");
+        assert_eq!(first.get("other-ws"), Some(&false));
+
+        l.beat("v-ws#1");
+        assert_eq!(l.check().get("v-ws"), Some(&false));
+        assert_eq!(l.check().get("v-ws#1"), None, "only the venue key is published");
+
+        std::thread::sleep(Duration::from_millis(700));
+        l.beat("v-ws");
+        assert_eq!(l.check().get("v-ws"), Some(&true), "socket #1 went quiet");
+        assert_eq!(l.stale_seconds().get("v-ws"), Some(&1.0));
+    }
+
+    /// A socket that never connects must page like a dead one, not only be withheld.
+    #[test]
+    fn a_socket_that_never_connects_reads_stale_after_the_grace() {
+        let l = Liveness::new(0.1);
+        l.expect("v-ws");
+        l.expect("v-ws#1");
+        l.beat("v-ws");
+        assert_eq!(l.check().get("v-ws"), None, "inside the grace");
+        std::thread::sleep(Duration::from_millis(400));
+        l.beat("v-ws");
+        assert_eq!(l.check().get("v-ws"), Some(&true), "#1 never connected");
+        assert_eq!(l.stale_seconds().get("v-ws"), Some(&1.0));
     }
 }

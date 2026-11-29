@@ -2540,9 +2540,15 @@ async fn main() {
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(std::time::Duration::from_secs(60));
             iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // One request per market on the Kalshi budget the cancels share.
+            // Held at about the 11-29 average (755 markets a minute) so more
+            // markets lengthen the pass instead of raising the rate.
+            let mut pace = tokio::time::interval(std::time::Duration::from_millis(85));
+            pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 iv.tick().await;
                 for market in &markets {
+                    pace.tick().await;
                     let (sink, name) = (k.clone(), market.clone());
                     let ranges = match tokio::task::spawn_blocking(move || sink.market_quote(&name)).await {
                         Ok(Ok(q)) => Some(q.ladder),

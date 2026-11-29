@@ -399,3 +399,16 @@
   from: 2027-04-06T04:00:00Z   # 2027-04-06 00:00 EDT
   why: Chicago mayoral runoff 2027-04-06
   entries: true
+- family: cca-27
+  from: 2026-12-04T05:00:00Z   # 2026-12-04 00:00 ET
+  until: 2026-12-06T05:00:00Z
+  why: 32nd Critics Choice nominations 2026-12-04; a pick left off cannot win
+  entries: true
+- family: cca-27
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  why: 32nd Critics Choice Awards 2027-01-03
+  entries: true
+- family: gdp-26q4
+  from: 2027-01-28T05:00:00Z   # 2027-01-28 00:00 ET
+  why: BEA Q4 2026 GDP advance estimate 2027-01-28 08:30 ET; Kalshi closes 08:29 ET
+  entries: true
