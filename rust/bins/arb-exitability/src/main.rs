@@ -14,7 +14,7 @@
 //!      (`fit::calibrate`);
 //!   4. turn the entries into a calibrated, shrunk p per pair (`fit`).
 //!
-//! Reads only: the archive, the registry and the ledger. Writes
+//! Reads only: the archive, the registry, its settled archive and the ledger. Writes
 //! `<out>/latest.json` (when the run is the newest one) and appends one line to
 //! `<out>/history.jsonl`. It places no orders and decides nothing — the entry
 //! bar does not read it.
@@ -22,6 +22,7 @@
 //!   arb-exitability [--as-of YYYY-MM-DD] [--days 28] [--hurdle 50]
 //!                   [--parquet-dir data/parquet] [--raw-dir data/raw]
 //!                   [--registry config/registry.yaml]
+//!                   [--settled-registry config/registry-settled.yaml]
 //!                   [--ledger data/exec/trades.jsonl] [--out-dir data/exitability]
 //!
 //! `--as-of` defaults to yesterday (UTC), the newest closed day; passing older
@@ -65,6 +66,7 @@ struct Args {
     parquet_dir: String,
     raw_dir: String,
     registry: String,
+    settled_registry: String,
     ledger: String,
     out_dir: String,
 }
@@ -77,6 +79,7 @@ fn parse_args() -> Args {
         parquet_dir: "data/parquet".into(),
         raw_dir: "data/raw".into(),
         registry: "config/registry.yaml".into(),
+        settled_registry: "config/registry-settled.yaml".into(),
         ledger: "data/exec/trades.jsonl".into(),
         out_dir: "data/exitability".into(),
     };
@@ -91,6 +94,7 @@ fn parse_args() -> Args {
             "--parquet-dir" => a.parquet_dir = v,
             "--raw-dir" => a.raw_dir = v,
             "--registry" => a.registry = v,
+            "--settled-registry" => a.settled_registry = v,
             "--ledger" => a.ledger = v,
             "--out-dir" => a.out_dir = v,
             other => {
@@ -123,12 +127,19 @@ fn family_of(rel: &str) -> String {
     rel.rsplit_once('-').map_or(rel, |(f, _)| f).to_string()
 }
 
-/// Every non-rejected Kalshi + PM-US pair whose legs are both YES.
-fn pairs(registry: &str) -> Result<Vec<Pair>, String> {
-    let reg = arb_registry::Registry::load(registry)?;
-    Ok(reg
-        .relationships
+/// Every non-rejected Kalshi + PM-US pair whose legs are both YES, in the
+/// registry or in the archive `prune_settled_registry.py` moves resolved pairs
+/// into: our lots on a settled pair are still calibration. A missing archive is
+/// an empty one, and the first entry for an id wins, so the registry's does.
+fn pairs(registry: &str, settled: &str) -> Result<Vec<Pair>, String> {
+    let mut rels = arb_registry::Registry::load(registry)?.relationships;
+    if std::path::Path::new(settled).exists() {
+        rels.extend(arb_registry::Registry::load(settled)?.relationships);
+    }
+    let mut seen = HashSet::new();
+    Ok(rels
         .iter()
+        .filter(|r| seen.insert(r.id.clone()))
         .filter(|r| r.verdict.as_deref() != Some("rejected") && r.legs.len() == 2)
         .filter(|r| r.legs.iter().all(|l| l.side.as_deref() == Some("yes")))
         .filter_map(|r| {
@@ -216,7 +227,7 @@ fn run(a: &Args) -> Result<String, String> {
     let t0_ns = first_day * 86_400 * 1_000_000_000;
     let n = days.len() * DAY_MINUTES;
 
-    let pairs = pairs(&a.registry)?;
+    let pairs = pairs(&a.registry, &a.settled_registry)?;
     let markets = |pick: fn(&Pair) -> &String| pairs.iter().map(|p| pick(p).clone()).collect::<HashSet<_>>();
     let (kalshi_markets, pmus_markets) = (markets(|p| &p.kalshi), markets(|p| &p.pmus));
     let (kalshi, pmus) = std::thread::scope(|s| {
@@ -468,7 +479,30 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::family_of;
+    use super::{family_of, pairs};
+
+    #[test]
+    fn settled_pairs_are_still_read_and_the_registry_entry_wins() {
+        let entry = |id: &str, k: &str| {
+            format!(
+                "- id: {id}\n  legs:\n  - {{venue: kalshi, market_id: {k}, side: yes}}\n  \
+                 - {{venue: polymarket_us, market_id: p-{k}, side: yes}}\n"
+            )
+        };
+        let dir = std::env::temp_dir().join(format!("exitability-pairs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (live, gone) = (dir.join("registry.yaml"), dir.join("registry-settled.yaml"));
+        let (live, gone) = (live.to_str().unwrap(), gone.to_str().unwrap());
+        std::fs::write(live, format!("relationships:\n{}", entry("a-1", "LIVE"))).unwrap();
+        let ids = |ps: Vec<super::Pair>| ps.into_iter().map(|p| (p.rel, p.kalshi)).collect::<Vec<_>>();
+        let one = ("a-1".to_string(), "LIVE".to_string());
+        assert_eq!(ids(pairs(live, gone).unwrap()), std::slice::from_ref(&one), "no archive yet");
+        std::fs::write(gone, format!("relationships:\n{}{}", entry("a-1", "OLD"), entry("b-1", "DONE"))).unwrap();
+        assert_eq!(ids(pairs(live, gone).unwrap()), [one, ("b-1".to_string(), "DONE".to_string())]);
+        std::fs::write(gone, "relationships: [not, a, pair]\n").unwrap();
+        assert!(pairs(live, gone).is_err(), "a damaged archive is not an empty one");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_family_is_the_id_without_its_last_segment() {
