@@ -765,15 +765,17 @@ impl Engine {
         let now = ts_local_ns as f64 / 1e9;
         let arm =
             self.attribute_fill(&oid, cum, venue, market_id, now, std::time::Instant::now());
-        if matches!(arm, FillArm::Maker { .. }) {
+        // A venue read restating what the stream said is not another frame.
+        let rest = v.get("source").and_then(|s| s.as_str()) == Some("rest");
+        if matches!(arm, FillArm::Maker { minted: true }) || (!rest && matches!(arm, FillArm::Maker { .. })) {
             self.n_fill += 1;
         }
-        if matches!(arm, FillArm::Maker { minted: true })
-            && v.get("source").and_then(|s| s.as_str()) == Some("rest")
-        {
+        if rest && matches!(arm, FillArm::Maker { minted: true }) {
             self.n_pmus_recovered += 1;
             eprintln!(
-                "[fill] RECOVERED {cum}x cumulative on {} {market_id} order {reported} from                  the venue — the ORDER stream had not delivered it. Hedging now.                  pmus_fills_recovered={}",
+                "[fill] RECOVERED {cum}x cumulative on {} {market_id} order {reported} from \
+                 the venue — the ORDER stream had not delivered it. Hedging now. \
+                 pmus_fills_recovered={}",
                 venue.as_str(),
                 self.n_pmus_recovered
             );

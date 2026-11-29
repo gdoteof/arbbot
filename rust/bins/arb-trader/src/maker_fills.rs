@@ -18,6 +18,18 @@
 //! What it finds goes to the engine as an ordinary `fill` event on the venue's
 //! id, the shape the stream emits. The fill ledger takes cumulative counts, so
 //! whichever report comes first mints the hedge and the other is a no-op.
+//!
+//! COST. Both reads are order-path priority, unmetered by the local bucket,
+//! because a refused read here is a fill nobody hedges. They share the
+//! account's venue budget with places and cancels instead:
+//!   * one GET per accepted cancel (a few tenths per second at the reprice
+//!     rate of late 2026);
+//!   * one listing per poll, at 0.2/s while the stream is stale. A quiet
+//!     account reads as stale too, because nothing new has arrived.
+//!
+//! Both rates are far under the ~4/s burst that drew PM-US's Cloudflare 429
+//! (`docs/venue-quirks.md`, `pmus-activities-endpoint`). The reads run one at
+//! a time on this task, never on the executor's loop.
 
 use crate::feed::FeedMsg;
 use crate::sink::OrderSink;
@@ -35,9 +47,20 @@ const STALE_POLL: Duration = Duration::from_secs(5);
 const BACKSTOP_POLL: Duration = Duration::from_secs(60);
 /// An order acked this recently may not be on the open-orders list yet.
 const LIST_GRACE: Duration = Duration::from_secs(10);
-/// Seconds to wait after each read that did not settle the order: about four
-/// minutes over eight reads, then it is given up on, loudly.
-const READ_BACKOFF_S: [u64; 8] = [1, 2, 5, 10, 30, 60, 60, 60];
+/// Seconds between the reads of one round: eight reads over about three
+/// minutes.
+const READ_WAITS_S: [u64; 7] = [1, 2, 5, 10, 30, 60, 60];
+/// A round the venue never answered is followed by another after this pause,
+/// up to `UNREAD_ROUNDS` rounds; then the order is given up on, loudly.
+const ROUND_PAUSE: Duration = Duration::from_secs(600);
+const UNREAD_ROUNDS: u32 = 3;
+/// After this many listings left out an order the venue says is still
+/// working, its absence from a listing stops being read as news. The listing
+/// reads one page and its pagination has never been captured.
+const LISTING_MISSES: u32 = 2;
+/// Reads one listing may start for orders missing from it, so a listing that
+/// drops many orders at once costs a few reads per round, not a burst.
+const GONE_READS_PER_LISTING: usize = 5;
 
 static REPORTED: AtomicU64 = AtomicU64::new(0);
 static UNVERIFIED: AtomicU64 = AtomicU64::new(0);
@@ -49,8 +72,8 @@ pub fn reported() -> u64 {
     REPORTED.load(Ordering::Relaxed)
 }
 
-/// Orders whose fill state could not be settled after every read. Must stay 0:
-/// each is a maker whose fills, if any, nothing will ever report.
+/// Orders the venue never answered for, over every round. Must stay 0: each is
+/// a maker whose fills, if any, nothing will ever report.
 pub fn unverified() -> u64 {
     UNVERIFIED.load(Ordering::Relaxed)
 }
@@ -66,6 +89,10 @@ struct Watched {
     /// The highest cumulative count already sent to the engine.
     reported: i64,
     read: Option<Pending>,
+    /// Read rounds the venue never answered.
+    unread_rounds: u32,
+    /// Listings that left it out while the venue said it was working.
+    listing_misses: u32,
 }
 
 /// A terminal read owed for one order.
@@ -103,6 +130,8 @@ impl MakerFills {
             acked: now,
             reported: 0,
             read: None,
+            unread_rounds: 0,
+            listing_misses: 0,
         });
     }
 
@@ -142,7 +171,7 @@ impl MakerFills {
         let mut g = self.lock();
         let w = g.get_mut(venue_order_id)?;
         let p = w.read.as_mut()?;
-        let why = match answer {
+        let working = match answer {
             Ok(Some(cum)) => {
                 let w = g.remove(venue_order_id)?;
                 return (cum > w.reported).then(|| Found {
@@ -151,28 +180,58 @@ impl MakerFills {
                     cum,
                 });
             }
-            // It never left the book: the listing that missed it lagged.
+            // It never left the book: the listing that missed it lagged, or
+            // reads only one page.
             Ok(None) if !p.cancelled => {
                 w.read = None;
+                w.listing_misses += 1;
+                if w.listing_misses == LISTING_MISSES {
+                    eprintln!(
+                        "[fills] polymarket_us order {venue_order_id} on {} is working but \
+                         {LISTING_MISSES} open-order listings left it out. Its absence is no \
+                         longer read; its cancel still is.",
+                        w.market
+                    );
+                }
                 return None;
             }
-            Ok(None) => "the venue still reports it working".to_string(),
-            Err(e) => e,
+            Ok(None) => None,
+            Err(e) => Some(e),
         };
         p.tries += 1;
-        match READ_BACKOFF_S.get(p.tries - 1) {
-            Some(&s) if p.tries < READ_BACKOFF_S.len() => {
-                p.due = now + Duration::from_secs(s);
+        if let Some(&s) = READ_WAITS_S.get(p.tries - 1) {
+            p.due = now + Duration::from_secs(s);
+            return None;
+        }
+        match working {
+            // The venue says it is still on the book after accepting our
+            // cancel. That is an answer: watch it as resting again.
+            None => {
+                w.read = None;
+                eprintln!(
+                    "[fills] ### polymarket_us order {venue_order_id} on {}: the venue \
+                     accepted its cancel but still reports it WORKING after {} reads. \
+                     Watching it as resting. CHECK THE VENUE.",
+                    w.market,
+                    READ_WAITS_S.len() + 1
+                );
             }
-            _ => {
+            Some(why) => {
+                w.unread_rounds += 1;
+                if w.unread_rounds < UNREAD_ROUNDS {
+                    p.tries = 0;
+                    p.due = now + ROUND_PAUSE;
+                    return None;
+                }
                 let w = g.remove(venue_order_id)?;
                 UNVERIFIED.fetch_add(1, Ordering::Relaxed);
                 eprintln!(
-                    "[fills] ### polymarket_us order {venue_order_id} on {}: {} reads could \
-                     not settle what it filled ({why}). If it filled, NOTHING will report \
-                     it now. CHECK THE VENUE. pmus_maker_fills_unverified={}",
+                    "[fills] ### polymarket_us order {venue_order_id} on {}: {} reads over \
+                     {UNREAD_ROUNDS} rounds could not settle what it filled ({why}). If it \
+                     filled, NOTHING will report it now. CHECK THE VENUE. \
+                     pmus_maker_fills_unverified={}",
                     w.market,
-                    READ_BACKOFF_S.len(),
+                    (READ_WAITS_S.len() + 1) * UNREAD_ROUNDS as usize,
                     unverified()
                 );
             }
@@ -183,6 +242,7 @@ impl MakerFills {
     /// What one open-orders listing said, keyed by venue id.
     fn on_listing(&self, rows: &BTreeMap<String, Option<i64>>, now: Instant) -> Vec<Found> {
         let mut out = Vec::new();
+        let mut gone_reads = 0;
         for (id, w) in self.lock().iter_mut().filter(|(_, w)| w.read.is_none()) {
             match rows.get(id) {
                 Some(Some(cum)) if *cum > w.reported => {
@@ -195,7 +255,11 @@ impl MakerFills {
                 }
                 Some(_) => {}
                 // Off the book without a cancel of ours: filled, or swept.
-                None if now.saturating_duration_since(w.acked) >= LIST_GRACE => {
+                None if now.saturating_duration_since(w.acked) >= LIST_GRACE
+                    && w.listing_misses < LISTING_MISSES
+                    && gone_reads < GONE_READS_PER_LISTING =>
+                {
+                    gone_reads += 1;
                     w.read = Some(Pending { due: now, tries: 0, cancelled: false });
                 }
                 None => {}
@@ -338,8 +402,22 @@ mod tests {
         assert_eq!(w.watching(), 0);
     }
 
-    /// A read that cannot be had is never a zero. It is read again, and given
-    /// up on only after every retry, on a gauge.
+    /// One round of reads, all answered `answer`, from `at`. Returns when the
+    /// round ends.
+    fn read_round(w: &MakerFills, id: &str, answer: Result<Option<i64>, String>, mut at: Instant) -> Instant {
+        for i in 0..=READ_WAITS_S.len() {
+            assert_eq!(w.due(at), [id], "read {i}");
+            assert_eq!(w.on_terminal(id, answer.clone(), at), None);
+            if let Some(s) = READ_WAITS_S.get(i) {
+                assert!(w.due(at).is_empty(), "not again at once");
+                at += Duration::from_secs(*s);
+            }
+        }
+        at
+    }
+
+    /// A read that cannot be had is never a zero. It is read again, round
+    /// after round, and given up on only after every round, on a gauge.
     #[test]
     fn an_unreadable_order_is_retried_then_given_up_on_loudly() {
         let (w, t) = (MakerFills::default(), t0());
@@ -347,16 +425,61 @@ mod tests {
         w.on_cancelled("V1", t);
         let before = unverified();
         let mut at = t;
-        for (i, wait) in READ_BACKOFF_S.iter().enumerate() {
-            assert_eq!(w.due(at), ["V1"], "read {i}");
-            assert_eq!(w.on_terminal("V1", Err("503".into()), at), None);
-            if i + 1 < READ_BACKOFF_S.len() {
-                assert!(w.due(at).is_empty(), "not again at once");
-                at += Duration::from_secs(*wait);
+        for round in 1..=UNREAD_ROUNDS {
+            at = read_round(&w, "V1", Err("503".into()), at);
+            if round < UNREAD_ROUNDS {
+                assert_eq!(w.watching(), 1, "round {round} is not the last");
+                assert!(w.due(at + Duration::from_secs(60)).is_empty(), "it pauses");
+                at += ROUND_PAUSE;
             }
         }
         assert_eq!(w.watching(), 0);
         assert!(unverified() > before);
+    }
+
+    /// The venue accepted the cancel and keeps saying the order is working.
+    /// That is an answer, so the order is watched as resting again, not lost.
+    #[test]
+    fn a_cancelled_order_the_venue_still_reports_working_is_watched_again() {
+        let (w, t) = (MakerFills::default(), t0());
+        w.on_ack("V1", "will-x", t);
+        w.on_cancelled("V1", t);
+        let at = read_round(&w, "V1", Ok(None), t);
+        assert_eq!(w.watching(), 1);
+        assert!(w.needs_listing(), "back on the listing");
+        assert_eq!(w.on_listing(&rows(&[("V1", Some(3))]), at), [found("V1", 3)]);
+    }
+
+    /// A listing that keeps leaving out a working order (one page of many)
+    /// costs two reads for it, then none.
+    #[test]
+    fn an_order_listings_keep_missing_stops_being_read_on_absence() {
+        let (w, t) = (MakerFills::default(), t0());
+        w.on_ack("V1", "will-x", t);
+        let mut at = t + LIST_GRACE;
+        for _ in 0..LISTING_MISSES {
+            let _ = w.on_listing(&rows(&[]), at);
+            assert_eq!(w.due(at), ["V1"]);
+            assert_eq!(w.on_terminal("V1", Ok(None), at), None);
+            at += STALE_POLL;
+        }
+        let _ = w.on_listing(&rows(&[]), at);
+        assert!(w.due(at).is_empty(), "its absence is no longer news");
+        w.on_cancelled("V1", at);
+        assert_eq!(w.due(at), ["V1"], "its cancel still is");
+    }
+
+    #[test]
+    fn one_listing_starts_only_a_few_reads() {
+        let (w, t) = (MakerFills::default(), t0());
+        for i in 0..20 {
+            w.on_ack(&format!("V{i:02}"), "will-x", t);
+        }
+        let at = t + LIST_GRACE;
+        let _ = w.on_listing(&rows(&[]), at);
+        assert_eq!(w.due(at).len(), GONE_READS_PER_LISTING);
+        let _ = w.on_listing(&rows(&[]), at + STALE_POLL);
+        assert_eq!(w.due(at + STALE_POLL).len(), 2 * GONE_READS_PER_LISTING, "the rest wait their turn");
     }
 
     #[test]
