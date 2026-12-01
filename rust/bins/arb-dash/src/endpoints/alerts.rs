@@ -9,9 +9,9 @@
 //! retry as a placement.
 //!
 //! The Now view's rule holds here: the reason is the venue's own, verbatim.
-//! Rejections are grouped by venue, HTTP status and the venue's error code, and
-//! the only judgement added is which statuses need a human. 401 and 403 refuse
-//! the ACCOUNT, not the order, and the engine retrying them changes nothing;
+//! Rejections are grouped by venue, HTTP status, the venue's error code and its
+//! detail, and the only judgement added is which statuses need a human. 401 and
+//! 403 refuse the ACCOUNT, not the order, and the engine retrying them changes nothing;
 //! everything else (a paused exchange, a 503, a rejected price) is the venue's to
 //! clear or the engine's to retry.
 //!
@@ -36,6 +36,9 @@ struct Refusal {
     venue: String,
     status: u16,
     code: String,
+    /// Kalshi's `details`: the reason under a generic code. `invalid_order` with
+    /// `post only cross` is a maker order the book moved into before it landed.
+    detail: String,
     message: String,
 }
 
@@ -55,10 +58,13 @@ fn parse(line: &str) -> Option<Refusal> {
         err.and_then(|e| e.get(k)).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
     };
     let code = field("code").unwrap_or_default();
+    // PM-US sends `details` as an array; only a non-empty string is a reason.
+    let detail = err.and_then(|e| e.get("details")).and_then(Value::as_str).unwrap_or_default().to_string();
     let message = field("message")
         .or_else(|| (!code.is_empty()).then(|| code.clone()))
         .unwrap_or_else(|| body.chars().take(200).collect());
-    Some(Refusal { ts, venue: venue.to_string(), status, code, message })
+    let message = if detail.is_empty() { message } else { format!("{message}: {detail}") };
+    Some(Refusal { ts, venue: venue.to_string(), status, code, detail, message })
 }
 
 /// Group refusals into banner rows: the ones that need a human first, then the
@@ -70,10 +76,10 @@ fn rows<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Value> {
         last: f64,
         message: String,
     }
-    let mut by: BTreeMap<(String, u16, String), Seen> = BTreeMap::new();
+    let mut by: BTreeMap<(String, u16, String, String), Seen> = BTreeMap::new();
     for r in lines.filter_map(parse) {
         let e = by
-            .entry((r.venue, r.status, r.code))
+            .entry((r.venue, r.status, r.code, r.detail))
             .or_insert(Seen { count: 0, first: r.ts, last: r.ts, message: r.message });
         e.count += 1;
         e.first = e.first.min(r.ts);
@@ -81,7 +87,7 @@ fn rows<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Value> {
     }
     let mut out: Vec<Value> = by
         .into_iter()
-        .map(|((venue, status, code), s)| {
+        .map(|((venue, status, code, _), s)| {
             json!({
                 "venue": venue,
                 "status": status,
@@ -125,7 +131,8 @@ mod tests {
 
     const ATTESTATION: &str = r#"1792599502.123456 shame arb-trader[3370874]: [exec] Kalshi FAILED: kalshi place: HTTP 403: {"error":{"code":"Your_location_attestation_for_API_trading_is_missing_or_expired._Please_verify_your_location_in_the_Kalshi_app_or_website,_and_then_retry.","message":"Your location attestation for API trading is missing or expired. Please verify your location in the Kalshi app or website, and then retry.","details":"","service":"exchange"}}"#;
     const EXIT_PAUSED: &str = r#"1792599510.5 shame arb-trader[3370874]: [maker-exit] PLACE REFUSED on KXTIME-26-POP (kalshi place: HTTP 409: {"error":{"code":"trading_is_paused"}}) — if this is a post-only rejection the book moved"#;
-    const PMUS_503: &str = r#"1792599520.0 shame arb-trader[3370874]: [exec] PolymarketUs FAILED: pmus place: HTTP 503: {"code":14,"message":"upstream connect error"}"#;
+    const PMUS_503: &str = r#"1792599520.0 shame arb-trader[3370874]: [exec] PolymarketUs FAILED: pmus place: HTTP 503: {"code":14,"message":"upstream connect error","details":[]}"#;
+    const POST_ONLY: &str = r#"1792599530.0 shame arb-trader[3370874]: [exec] Kalshi FAILED: kalshi place: HTTP 400: {"error":{"code":"invalid_order","message":"invalid order","details":"post only cross"}}"#;
 
     #[test]
     fn the_venues_own_reason_is_read_verbatim() {
@@ -153,6 +160,24 @@ mod tests {
         let r = parse(PMUS_503).unwrap();
         assert_eq!((r.venue.as_str(), r.status, r.code.as_str()), ("pmus", 503, "14"));
         assert_eq!(r.message, "upstream connect error");
+    }
+
+    #[test]
+    fn kalshis_detail_says_which_invalid_order_it_was() {
+        let r = parse(POST_ONLY).unwrap();
+        assert_eq!((r.venue.as_str(), r.status, r.code.as_str()), ("kalshi", 400, "invalid_order"));
+        assert_eq!(r.message, "invalid order: post only cross");
+    }
+
+    #[test]
+    fn one_code_with_two_details_is_two_rows() {
+        let other = POST_ONLY.replace("post only cross", "invalid price");
+        let rows = rows([POST_ONLY, POST_ONLY, other.as_str()].into_iter());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["message"], "invalid order: post only cross");
+        assert_eq!(rows[0]["count"], 2);
+        assert_eq!(rows[1]["message"], "invalid order: invalid price");
+        assert_eq!(rows[1]["count"], 1);
     }
 
     #[test]
