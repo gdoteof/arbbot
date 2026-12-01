@@ -2316,7 +2316,7 @@ function alertsHtml(d){
       ? `<div class="banner bad"><b>${v} is refusing orders, and only you can fix it.</b>
            ${seen} A ${r.status} refuses the account, not the order: the engine
            keeps retrying, and no retry will get through.</div>`
-      : `<div class="banner"><b>${v} is refusing orders.</b> ${seen}</div>`;
+      : `<div class="banner"><b>${v} rejected ${r.count === 1 ? 'an order' : 'orders'}.</b> ${seen}</div>`;
   }).join('');
 }
 
