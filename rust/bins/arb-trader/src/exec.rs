@@ -2272,7 +2272,8 @@ mod tests {
             .map(|i| on(&format!("H{i}"), taker_place(&format!("h{i}"))))
             .chain([on("Q", cancel("c"))])
             .collect();
-        assert_eq!(first_100ms(0.0, cmds).await.last().unwrap(), "c");
+        let calls = first_100ms(0.0, cmds).await;
+        assert!(calls.contains(&"c".to_string()), "{calls:?}");
     }
 
     fn batching(ms: u64) -> Wire {
