@@ -7,8 +7,10 @@
 //! a filled order as a success), so nothing restated the fill before a restart
 //! discarded the id that would have attributed it. The leg went naked.
 //!
-//! This task reads the venue for every PM-US maker the executor placed:
-//!   * once the venue accepts its cancel, the order's terminal cumulative fill;
+//! Every PM-US maker the executor placed is settled from one of:
+//!   * the stream's CANCELED execution, which carries the final count;
+//!   * once the venue accepts its cancel and that frame has not come within
+//!     [`STREAM_WAIT`], a read of the order's terminal cumulative fill;
 //!   * on a listing of open orders, the fills on those still resting, plus a
 //!     terminal read for any that left the book without a cancel of ours.
 //!
@@ -22,14 +24,17 @@
 //! COST. Both reads are order-path priority, unmetered by the local bucket,
 //! because a refused read here is a fill nobody hedges. They share the
 //! account's venue budget with places and cancels instead:
-//!   * one GET per accepted cancel (a few tenths per second at the reprice
-//!     rate of late 2026);
+//!   * one GET per cancel the stream did not settle, at most one every
+//!     [`READ_GAP`]: cancels leave 20 to a request, so without the stream a
+//!     burst of them comes due together;
 //!   * one listing per poll, at 0.2/s while the stream is stale. A quiet
 //!     account reads as stale too, because nothing new has arrived.
 //!
-//! Both rates are far under the ~4/s burst that drew PM-US's Cloudflare 429
-//! (`docs/venue-quirks.md`, `pmus-activities-endpoint`). The reads run one at
-//! a time on this task, never on the executor's loop.
+//! PM-US documents 25 requests a second from one address and refuses far
+//! fewer. From 11-30 to 12-12 a ten-second window of under 80 requests never
+//! drew a 429, one of 110 to 119 drew one 43% of the time. The gap keeps these
+//! reads and the executor's 8 a second near 100. They run one at a time on this
+//! task, never on the executor's loop.
 
 use crate::feed::FeedMsg;
 use crate::sink::OrderSink;
@@ -45,6 +50,10 @@ const STALE_POLL: Duration = Duration::from_secs(5);
 /// Listing interval while it can. It catches a fill whose frame was lost
 /// outright, and retires orders that filled without being cancelled.
 const BACKSTOP_POLL: Duration = Duration::from_secs(60);
+/// Pause after each terminal read.
+const READ_GAP: Duration = Duration::from_millis(500);
+/// How long a current stream has to settle a cancel before it is read.
+const STREAM_WAIT: Duration = Duration::from_secs(2);
 /// An order acked this recently may not be on the open-orders list yet.
 const LIST_GRACE: Duration = Duration::from_secs(10);
 /// Seconds between the reads of one round: eight reads over about three
@@ -112,6 +121,13 @@ pub struct Found {
     pub cum: i64,
 }
 
+/// The process's one watch: the PM-US executor writes to it, and the ORDER
+/// stream settles what it can.
+pub fn shared() -> &'static Arc<MakerFills> {
+    static SHARED: std::sync::OnceLock<Arc<MakerFills>> = std::sync::OnceLock::new();
+    SHARED.get_or_init(Arc::default)
+}
+
 #[derive(Default)]
 pub struct MakerFills {
     orders: Mutex<BTreeMap<String, Watched>>,
@@ -136,12 +152,30 @@ impl MakerFills {
     }
 
     /// The venue accepted our cancel of it. That says nothing about whether
-    /// it filled first, so read it now.
+    /// it filled first, so read it: now, or once a current stream has had its
+    /// chance to say.
     pub fn on_cancelled(&self, venue_order_id: &str, now: Instant) {
+        let wait = if crate::fills::pmus_order_stream_stale() { Duration::ZERO } else { STREAM_WAIT };
+        self.read_at(venue_order_id, now + wait);
+    }
+
+    fn read_at(&self, venue_order_id: &str, due: Instant) {
         if let Some(w) = self.lock().get_mut(venue_order_id) {
-            w.read = Some(Pending { due: now, tries: 0, cancelled: true });
+            w.read = Some(Pending { due, tries: 0, cancelled: true });
             self.wake.notify_one();
         }
+    }
+
+    /// The stream says the order is cancelled, `cum` contracts filled in all.
+    /// Nothing is left to read.
+    pub fn on_cancel_frame(&self, venue_order_id: &str, cum: i64) -> Option<Found> {
+        self.settle(&mut self.lock(), venue_order_id, cum)
+    }
+
+    /// Stop watching an order whose final count is known.
+    fn settle(&self, orders: &mut BTreeMap<String, Watched>, id: &str, cum: i64) -> Option<Found> {
+        let w = orders.remove(id)?;
+        (cum > w.reported).then(|| Found { venue_order_id: id.to_string(), market: w.market, cum })
     }
 
     fn due(&self, now: Instant) -> Vec<String> {
@@ -172,14 +206,7 @@ impl MakerFills {
         let w = g.get_mut(venue_order_id)?;
         let p = w.read.as_mut()?;
         let working = match answer {
-            Ok(Some(cum)) => {
-                let w = g.remove(venue_order_id)?;
-                return (cum > w.reported).then(|| Found {
-                    venue_order_id: venue_order_id.to_string(),
-                    market: w.market,
-                    cum,
-                });
-            }
+            Ok(Some(cum)) => return self.settle(&mut g, venue_order_id, cum),
             // It never left the book: the listing that missed it lagged, or
             // reads only one page.
             Ok(None) if !p.cancelled => {
@@ -269,6 +296,11 @@ impl MakerFills {
     }
 
     #[cfg(test)]
+    pub fn is_watching(&self, venue_order_id: &str) -> bool {
+        self.lock().contains_key(venue_order_id)
+    }
+
+    #[cfg(test)]
     fn watching(&self) -> usize {
         self.lock().len()
     }
@@ -286,10 +318,10 @@ fn fill_event(f: &Found) -> serde_json::Value {
     })
 }
 
-async fn report(acks: &Sender<FeedMsg>, f: Found) {
+pub async fn report(acks: &Sender<FeedMsg>, f: Found) {
     REPORTED.fetch_add(1, Ordering::Relaxed);
     eprintln!(
-        "[fills] REST: polymarket_us order {} on {} has filled {} in all",
+        "[fills] settled: polymarket_us order {} on {} has filled {} in all",
         f.venue_order_id, f.market, f.cum
     );
     let _ = acks.send(FeedMsg { line: fill_event(&f).to_string(), t_read: Instant::now() }).await;
@@ -328,6 +360,7 @@ pub async fn run(watch: Arc<MakerFills>, sink: Arc<dyn OrderSink>, acks: Sender<
             if let Some(f) = watch.on_terminal(&id, answer, Instant::now()) {
                 report(&acks, f).await;
             }
+            tokio::time::sleep(READ_GAP).await;
         }
 
         if watch.needs_listing() && listed.is_none_or(|t| t.elapsed() >= every) {
@@ -393,6 +426,20 @@ mod tests {
         assert_eq!(w.due(t), ["V1"]);
         assert_eq!(w.on_terminal("V1", Ok(Some(20)), t), Some(found("V1", 20)));
         assert_eq!(w.watching(), 0, "settled, so no longer watched");
+    }
+
+    /// A cancel frame and a read can both answer for one order; whichever comes
+    /// second finds nothing to say.
+    #[test]
+    fn a_cancel_settled_by_the_stream_is_not_read() {
+        let (w, t) = (MakerFills::default(), t0());
+        w.on_ack("V1", "will-x", t);
+        w.read_at("V1", t + STREAM_WAIT);
+        assert!(w.due(t).is_empty(), "the stream goes first");
+        assert_eq!(w.on_cancel_frame("V1", 7), Some(found("V1", 7)));
+        w.on_cancelled("V1", t);
+        assert!(w.due(t + STREAM_WAIT).is_empty() && w.watching() == 0);
+        assert_eq!(w.on_cancel_frame("V1", 7), None);
     }
 
     #[test]
