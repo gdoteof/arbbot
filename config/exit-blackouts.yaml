@@ -30,385 +30,371 @@
 # announcement is the same pick-off as a resting exit, with the hedge already at
 # 0 or 1. A DAMAGED file stops every entry as well as every exit. Hedges and
 # sell-backs that are owed keep running. A row without `until` belongs only on
-# an announcement that resolves the market; on a row like brazil-pres-26 (first
-# round, not resolution) it would stop entries until the row is deleted.
+# an announcement that resolves the market; on a first round or a nomination it
+# would stop entries until the row is deleted.
 #
 # Deleting a row does not reopen a pair that is past its resolve date
 # (`arb_core::resolve`): arb-trader takes no new entry on such a pair with or
 # without a row, and logs the hand-over when a row goes.
-
-- family: tsla-q3-deliv
-  from: 2026-10-01T04:00:00Z   # 2026-10-01 00:00 ET
-  why: Tesla Q3 deliveries report, expected 2026-10-02 ~09:00 ET
-
-
-# The runoff RESOLVES the market, so this row also stops entries. The row
-# above stays exits-only: the first round did not resolve anything.
-- family: brazil-pres-26
-  from: 2026-10-25T04:00:00Z   # 2026-10-25 00:00 ET
-  why: Brazil presidential runoff 2026-10-25, polls close 20:00Z
-  entries: true
-
-- family: nobel-peace-26
-  from: 2026-10-08T04:00:00Z   # 2026-10-08 00:00 ET
-  why: Nobel Peace Prize announcement 2026-10-09 09:00Z (Kalshi expected expiry)
-  entries: true
-
-- family: fedmtg-26oct
-  from: 2026-10-28T04:00:00Z   # 2026-10-28 00:00 ET
-  why: FOMC decision 2026-10-28 14:00 ET
-  entries: true
-
-- family: fedmtg-26dec
-  from: 2026-12-09T05:00:00Z   # 2026-12-09 00:00 ET
-  why: FOMC decision 2026-12-09 14:00 ET
-  entries: true
 
 - family: heisman-26
   from: 2026-12-12T05:00:00Z   # 2026-12-12 00:00 ET
   why: Heisman ceremony 2026-12-12
   entries: true
 
-# Kalshi stops trading the CPI ladders at 08:25 ET (YoY 08:29) on release day;
-# PM-US trades on until 23:59Z. A PM-US entry resting across the print has no
-# Kalshi leg to hedge into, so entries stop with exits, 8.5 h ahead.
-- family: cpi-26sep
-  from: 2026-10-14T04:00:00Z   # 2026-10-14 00:00 ET
-  why: BLS September CPI release 2026-10-14 08:30 ET
-  entries: true
-
-# PM-US says the advance estimate is due 2026-10-29; Kalshi closes 2026-10-30
-# 08:29 ET. Opened at the earlier of the two.
-- family: gdp-26q3
-  from: 2026-10-29T04:00:00Z   # 2026-10-29 00:00 ET
-  why: BEA Q3 GDP advance estimate, 2026-10-29 or -30 08:30 ET
-  entries: true
-
-# Same shape as cpi-26sep: Kalshi closes at 08:25 (core) / 08:29 ET on release
-# day and PM-US trades on past the print. US clocks are on EST from 11-01.
-- family: cpi-26oct
-  from: 2026-11-10T05:00:00Z   # 2026-11-10 00:00 ET
-  why: BLS October CPI release 2026-11-10 08:30 ET
-  entries: true
-
-- family: nfp-26oct
-  from: 2026-11-06T05:00:00Z   # 2026-11-06 00:00 ET
-  why: BLS October Employment Situation release 2026-11-06 08:30 ET
-  entries: true
-
-# Same shape as nfp-26oct: the same Employment Situation release.
-- family: u3-26oct
-  from: 2026-11-06T05:00:00Z   # 2026-11-06 00:00 ET
-  why: BLS October Employment Situation release 2026-11-06 08:30 ET
-  entries: true
-
-- family: mlb-26-roy
-  from: 2026-11-09T05:00:00Z   # 2026-11-09 00:00 ET
-  why: BBWAA Rookie of the Year announcement 2026-11-09 evening ET
-  entries: true
-
-- family: mlb-26-mvp
-  from: 2026-11-12T05:00:00Z   # 2026-11-12 00:00 ET
-  why: BBWAA MVP announcement 2026-11-12 evening ET
-  entries: true
-
-# Take-Two reports 10 days before the scheduled release, and that call is the
-# last scheduled chance to move the date. A delay takes the book to the floor
-# with the hedge already gone, so entries stay off through the release. Delete
-# the row once GTA VI has released and both rungs have settled.
-- family: gta6-26
-  from: 2026-11-09T21:00:00Z   # 2026-11-09 16:00 ET
-  why: Take-Two Q2 FY27 results 2026-11-09 16:30 ET, then GTA VI release 2026-11-19
-  entries: true
-
-# Spotify does not announce the day. Wrapped has dropped as early as 11-29.
-- family: spotify-26
-  from: 2026-11-29T05:00:00Z   # 2026-11-29 00:00 ET
-  why: Spotify Wrapped release, day unannounced, 2023-2025 fell 11-29 to 12-04
-  entries: true
-
-# Covers every midterm pair, Vermont included. The Vermont governor and
-# lieutenant governor rows can stay unsettled into January if a race goes to the
-# General Assembly; delete this row only once the last of them has settled.
-- family: mid26
-  from: 2026-11-03T05:00:00Z   # 2026-11-03 00:00 ET
-  why: US midterm elections 2026-11-03, first polls close 23:00Z
-  entries: true
-- family: cong120-hrmin
-  from: 2026-11-10T05:00:00Z   # 2026-11-10 00:00 ET
-  why: House Republican leadership elections 2026-11-10 (minority leader, 120th Congress)
-  entries: true
-- family: cong120-senmin
-  from: 2026-11-10T05:00:00Z   # 2026-11-10 00:00 ET
-  why: Senate Republican leadership elections 2026-11-10 (minority leader, 120th Congress)
-  entries: true
-- family: cong120-senmaj
-  from: 2026-11-10T05:00:00Z   # 2026-11-10 00:00 ET
-  why: Senate Democratic leader vote, unscheduled; AP expected it the week after Election Day. Move it once a date is set
-  entries: true
 - family: grammy-27
   from: 2026-11-16T05:00:00Z   # 2026-11-16 00:00 ET
   until: 2026-11-18T05:00:00Z
   why: 69th Grammy nominations 2026-11-16 07:45 ET; an artist left off cannot win
   entries: true
-- family: grammynom-27
-  from: 2026-11-16T05:00:00Z   # 2026-11-16 00:00 ET
-  why: 69th Grammy nominations announced 2026-11-16 07:45 ET
-  entries: true
-- family: cma-26
-  from: 2026-11-18T05:00:00Z   # 2026-11-18 00:00 ET
-  why: 60th CMA Awards, live on ABC 2026-11-18 20:00 ET
-  entries: true
-- family: gas-26nov
-  from: 2026-11-29T05:00:00Z   # 2026-11-29 00:00 ET
-  why: Kalshi stops trading the 11-30 gas markets at 23:59 ET 11-29; PM-US trades on and settles on AAA's 11-30 figure as published at 10:00 ET
-  entries: true
-- family: bestai-26nov
-  from: 2026-11-30T05:00:00Z   # 2026-11-30 00:00 ET
-  why: Kalshi stops trading KXLLM1-26NOV30 at 10:00 ET 11-30, PM-US trades on past its 12:00 ET snapshot
-  entries: true
-- family: gsearch-26
-  from: 2026-12-01T05:00:00Z   # 2026-12-01 00:00 ET
-  why: Google Year in Search release, day unannounced, 12-10 in 2024 and 12-04 in 2025
-  entries: true
+
 - family: heisman-26
   from: 2026-12-07T05:00:00Z   # 2026-12-07 00:00 ET
   until: 2026-12-09T05:00:00Z
   why: Heisman finalists, named the Monday before the ceremony (12-07 expected); a player not named cannot win
   entries: true
-- family: time-poty-26
-  from: 2026-12-01T05:00:00Z   # 2026-12-01 00:00 ET
-  why: TIME Person of the Year, day unannounced; a shortlist comes days before the reveal, which fell 12-06 in 2023, 12-12 in 2024 and 12-11 in 2025
-  entries: true
+
 - family: fedcut-26
   from: 2026-12-09T05:00:00Z   # 2026-12-09 00:00 ET
   why: FOMC decision 2026-12-09 14:00 ET, the last scheduled meeting of 2026
   entries: true
+
 - family: fedgt25-26
   from: 2026-12-09T05:00:00Z   # 2026-12-09 00:00 ET
   why: FOMC decision 2026-12-09 14:00 ET
   entries: true
+
 - family: oscarnom-27-casting
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: oscarnom-27-cine
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: oscarnom-27-doc
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: oscarnom-27-intl
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: oscarnom-27-makeup
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: oscarnom-27-score
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: oscarnom-27-vfx
   from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
   until: 2026-12-17T05:00:00Z
   why: 99th Oscars shortlists 2026-12-15; a film left off cannot be nominated
   entries: true
+
 - family: aliens-26
   from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
   why: deadline 12-31 23:59 ET; the PM-US event ends there and Kalshi trades on to 10:00 ET 01-01
   entries: true
+
 - family: cryptoleg-26
   from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
   why: deadline 12-31 23:59 ET; the PM-US event ends there and Kalshi trades on to 10:00 ET 01-01
   entries: true
+
 - family: bestai-26dec
   from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
   why: Kalshi stops trading KXLLM1-26DEC31 at 10:00 ET 12-31, PM-US trades on past its 12:00 ET snapshot
   entries: true
+
 - family: gaslo-26
   from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
   why: Kalshi stops trading KXAAAGASMIN-26DEC31 at 01:25 ET 12-31; PM-US trades all day and the 12-31 AAA print counts on both
   entries: true
+
 - family: gashi-26
   from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
   why: Kalshi stops trading KXAAAGASMAX-26DEC31 at 01:25 ET 12-31; PM-US trades all day and the 12-31 AAA print counts on both
   entries: true
+
 - family: btcye-26
   from: 2027-01-01T03:00:00Z   # 2026-12-31 22:00 ET
   why: BRTI year-end print 2027-01-01 00:00 ET; no entry rests into the minute both venues read
   entries: true
+
 - family: cong120-speaker
   from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
   why: House floor vote for Speaker of the 120th Congress, 2027-01-03
   entries: true
+
 - family: nfl-27
   from: 2027-01-10T05:00:00Z   # 2027-01-10 00:00 ET
-  why: the regular season ends 2027-01-10; AP finalists then knock out every other name before NFL Honors 2027-02-11
+  why: the regular season ends 2027-01-10; AP finalists then knock out every other name before NFL Honors 2027-02-13
   entries: true
+
 - family: oscarnom-27
   from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
   why: 99th Academy Award nominations announced 2027-01-21 morning ET
   entries: true
+
 - family: oscars-bestpic-27
   from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
   until: 2027-01-23T05:00:00Z
   why: 99th Oscar nominations 2027-01-21; a film or performer not nominated cannot win
   entries: true
+
 - family: oscars-bestactor-27
   from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
   until: 2027-01-23T05:00:00Z
   why: 99th Oscar nominations 2027-01-21; a film or performer not nominated cannot win
   entries: true
+
 - family: oscars-bestactress-27
   from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
   until: 2027-01-23T05:00:00Z
   why: 99th Oscar nominations 2027-01-21; a film or performer not nominated cannot win
   entries: true
+
 - family: grammy-27
   from: 2027-02-07T05:00:00Z   # 2027-02-07 00:00 ET
   why: 69th Grammy Awards ceremony 2027-02-07
   entries: true
+
 - family: oscars-bestpic-27
   from: 2027-03-14T05:00:00Z   # 2027-03-14 00:00 ET
   why: 99th Academy Awards 2027-03-14 (US clocks move at 02:00 that day; 00:00 is still EST)
   entries: true
+
 - family: oscars-bestactor-27
   from: 2027-03-14T05:00:00Z   # 2027-03-14 00:00 ET
   why: 99th Academy Awards 2027-03-14 (US clocks move at 02:00 that day; 00:00 is still EST)
   entries: true
+
 - family: oscars-bestactress-27
   from: 2027-03-14T05:00:00Z   # 2027-03-14 00:00 ET
   why: 99th Academy Awards 2027-03-14 (US clocks move at 02:00 that day; 00:00 is still EST)
   entries: true
 
-# Billboard decides these a chart at a time. Kalshi's Hot 100 window counts the
-# charts dated 11-07 through 11-28 and PM-US every chart dated in November; the
-# album markets count every Billboard 200 chart in 2026, the last dated 12-26. A
-# No. 1 settles its market the week it charts. Billboard reveals the Billboard
-# 200 top 10 on Sunday and the Hot 100 top 10 on Monday, with full charts on
+# Billboard decides these a chart at a time: the album markets count every
+# Billboard 200 chart in 2026, the last dated 12-26, and a No. 1 settles its
+# market the week it charts. The top 10 comes out on Sunday and the full chart on
 # Tuesday, a day later in a holiday week, so each window runs Sunday 00:00 ET to
 # Wednesday 00:00 ET. The last chart counted ends its family and has no `until`.
-- family: bbsong-26nov28
-  from: 2026-11-08T05:00:00Z   # 2026-11-08 00:00 ET
-  until: 2026-11-11T05:00:00Z
-  why: Billboard reveals the Hot 100 dated 11-14
-  entries: true
-- family: bbsong-26nov28
-  from: 2026-11-15T05:00:00Z   # 2026-11-15 00:00 ET
-  until: 2026-11-18T05:00:00Z
-  why: Billboard reveals the Hot 100 dated 11-21
-  entries: true
-- family: bbsong-26nov28
-  from: 2026-11-22T05:00:00Z   # 2026-11-22 00:00 ET
-  why: Billboard reveals the Hot 100 dated 11-28, the window's last chart; the PM-US event ends 11-24 23:59 ET
-  entries: true
 - family: bbalbum-26
   from: 2026-11-08T05:00:00Z   # 2026-11-08 00:00 ET
   until: 2026-11-11T05:00:00Z
   why: Billboard reveals the Billboard 200 dated 11-14
   entries: true
+
 - family: bbalbum-26
   from: 2026-11-15T05:00:00Z   # 2026-11-15 00:00 ET
   until: 2026-11-18T05:00:00Z
   why: Billboard reveals the Billboard 200 dated 11-21
   entries: true
+
 - family: bbalbum-26
   from: 2026-11-22T05:00:00Z   # 2026-11-22 00:00 ET
   until: 2026-11-25T05:00:00Z
   why: Billboard reveals the Billboard 200 dated 11-28
   entries: true
+
 - family: bbalbum-26
   from: 2026-11-29T05:00:00Z   # 2026-11-29 00:00 ET
   until: 2026-12-02T05:00:00Z
   why: Billboard reveals the Billboard 200 dated 12-05
   entries: true
+
 - family: bbalbum-26
   from: 2026-12-06T05:00:00Z   # 2026-12-06 00:00 ET
   until: 2026-12-09T05:00:00Z
   why: Billboard reveals the Billboard 200 dated 12-12
   entries: true
+
 - family: bbalbum-26
   from: 2026-12-13T05:00:00Z   # 2026-12-13 00:00 ET
   until: 2026-12-16T05:00:00Z
   why: Billboard reveals the Billboard 200 dated 12-19
   entries: true
+
 - family: bbalbum-26
   from: 2026-12-20T05:00:00Z   # 2026-12-20 00:00 ET
   why: Billboard reveals the Billboard 200 dated 12-26, the last chart counted
   entries: true
 
-# The November BLS releases, the late-2026 award shows and three elections.
-# Taipei's polls open 08:00 local on 11-28, so its row starts at 00:00 Taipei
-# time. Chicago's first round decides the race only if someone takes a
-# majority, so that row reopens the family once the count is certified; the
-# April runoff row is the one that resolves it. Golden Globe nominations settle a non-nominee's winner
-# market No, so the winner family is closed over the nomination reveal too.
-- family: cpi-26nov
-  from: 2026-12-10T05:00:00Z   # 2026-12-10 00:00 ET
-  why: BLS November CPI release 2026-12-10 08:30 ET; Kalshi closes 08:25-08:29 ET
-  entries: true
-- family: nfp-26nov
-  from: 2026-12-04T05:00:00Z   # 2026-12-04 00:00 ET
-  why: BLS November Employment Situation release 2026-12-04 08:30 ET; Kalshi closes 08:29 ET
-  entries: true
-- family: u3-26nov
-  from: 2026-12-04T05:00:00Z   # 2026-12-04 00:00 ET
-  why: BLS November Employment Situation release 2026-12-04 08:30 ET; Kalshi closes 08:29 ET
-  entries: true
-- family: taipei-26
-  from: 2026-11-27T16:00:00Z   # 2026-11-28 00:00 Taipei
-  why: Taipei mayoral election 2026-11-28, polls 08:00-16:00 local, count the same evening
-  entries: true
-- family: globesnom-27
-  from: 2026-12-07T05:00:00Z   # 2026-12-07 00:00 ET
-  why: 84th Golden Globe nominations announced 2026-12-07
-  entries: true
 - family: globes-27
   from: 2026-12-07T05:00:00Z   # 2026-12-07 00:00 ET
   until: 2026-12-09T05:00:00Z
   why: 84th Golden Globe nominations 2026-12-07; a pick left off cannot win
   entries: true
-- family: tga-26
-  from: 2026-12-10T05:00:00Z   # 2026-12-10 00:00 ET
-  why: The Game Awards 2026, live 2026-12-10 evening ET
-  entries: true
+
 - family: lahouse-26
   from: 2026-12-12T05:00:00Z   # 2026-12-12 00:00 ET
   why: Louisiana LA-05 and LA-06 House elections 2026-12-12, polls close 20:00 CT
   entries: true
+
 - family: globes-27
   from: 2027-01-10T05:00:00Z   # 2027-01-10 00:00 ET
   why: 84th Golden Globe Awards 2027-01-10
   entries: true
+
+# Chicago's first round decides the race only if someone takes a majority, so
+# the first row reopens the family once the count is certified; the April runoff
+# row is the one that resolves it.
 - family: chimayor-27
   from: 2027-02-23T05:00:00Z   # 2027-02-23 00:00 ET
   until: 2027-03-17T04:00:00Z
   why: Chicago mayoral first round 2027-02-23; late mail ballots keep a near-majority open until certification (Kalshi's runoff-qualifier market runs to 03-17)
   entries: true
+
 - family: chimayor-27
   from: 2027-04-06T04:00:00Z   # 2027-04-06 00:00 EDT
   why: Chicago mayoral runoff 2027-04-06
   entries: true
+
 - family: cca-27
   from: 2026-12-04T05:00:00Z   # 2026-12-04 00:00 ET
   until: 2026-12-06T05:00:00Z
   why: 32nd Critics Choice nominations 2026-12-04; a pick left off cannot win
   entries: true
+
 - family: cca-27
   from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
   why: 32nd Critics Choice Awards 2027-01-03
   entries: true
+
 - family: gdp-26q4
   from: 2027-01-28T05:00:00Z   # 2027-01-28 00:00 ET
   why: BEA Q4 2026 GDP advance estimate 2027-01-28 08:30 ET; Kalshi closes 08:29 ET
+  entries: true
+
+# The December releases, the 2027 FOMC meetings, the awards and the elections
+# of the 2026-12-12 pairs. Kalshi stops trading the BLS ladders minutes before
+# the 08:30 ET print and the gas ladder at 23:59 ET on 12-30, while PM-US trades
+# on, so those rows open at 00:00 ET.
+- family: cpi-26dec
+  from: 2027-01-13T05:00:00Z   # 2027-01-13 00:00 ET
+  why: CPI for December, 2027-01-13 08:30 ET; Kalshi closes 08:25 to 08:29
+  entries: true
+
+- family: wages-26dec
+  from: 2027-01-13T05:00:00Z   # 2027-01-13 00:00 ET
+  why: Real Earnings for December, 2027-01-13 08:30 ET
+  entries: true
+
+- family: gas-26dec
+  from: 2026-12-30T05:00:00Z   # 2026-12-30 00:00 ET
+  why: last AAA prints of December; Kalshi closes 23:59 ET 12-30, before the 12-31 figure
+  entries: true
+
+- family: fedmtg-27jan
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  why: FOMC decision 2027-01-27 14:00 ET
+  entries: true
+
+- family: fedmtg-27mar
+  from: 2027-03-17T04:00:00Z   # 2027-03-17 00:00 EDT
+  why: FOMC decision 2027-03-17 14:00 ET
+  entries: true
+
+- family: fedmtg-27apr
+  from: 2027-04-28T04:00:00Z   # 2027-04-28 00:00 EDT
+  why: FOMC decision 2027-04-28 14:00 ET
+  entries: true
+
+- family: oscars-27-bestdoc
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27
+  from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
+  until: 2027-01-23T05:00:00Z
+  why: Oscar nominations 2027-01-21 morning ET; a name left out cannot win
+  entries: true
+
+- family: oscars-27
+  from: 2027-03-14T05:00:00Z   # 2027-03-14 00:00 ET
+  why: 99th Academy Awards 2027-03-14
+  entries: true
+
+- family: nba-27
+  from: 2027-04-11T04:00:00Z   # 2027-04-11 00:00 EDT
+  why: regular season ends 2027-04-11; finalists and each award follow one at a time
+  entries: true
+
+- family: nhl-27
+  from: 2027-04-10T04:00:00Z   # 2027-04-10 00:00 EDT
+  why: regular season ends 2027-04-10; finalists and each award follow one at a time
+  entries: true
+
+- family: france-pres-27
+  from: 2027-04-17T04:00:00Z   # 2027-04-17 00:00 EDT
+  until: 2027-04-20T04:00:00Z
+  why: French presidential first round 2027-04-18
+  entries: true
+
+- family: france-pres-27
+  from: 2027-05-01T04:00:00Z   # 2027-05-01 00:00 EDT
+  why: French presidential runoff 2027-05-02
+  entries: true
+
+- family: gov27
+  from: 2027-11-02T04:00:00Z   # 2027-11-02 00:00 EDT
+  why: Kentucky and Mississippi governor elections 2027-11-02
+  entries: true
+
+- family: argpres-27
+  from: 2027-10-24T03:00:00Z   # 2027-10-24 00:00 Buenos Aires
+  until: 2027-10-27T03:00:00Z
+  why: Argentine presidential first round, 2027-10-24
+  entries: true
+
+- family: argpres-27
+  from: 2027-11-21T03:00:00Z   # 2027-11-21 00:00 Buenos Aires
+  why: Argentine presidential runoff, 2027-11-21
+  entries: true
+
+- family: prim28-sc
+  from: 2028-01-22T05:00:00Z   # 2028-01-22 00:00 ET
+  why: South Carolina Democrats vote 2028-01-22; the Republican date is not set
+  entries: true
+
+- family: prim28-nv
+  from: 2028-02-01T05:00:00Z   # 2028-02-01 00:00 ET
+  why: Nevada Democratic contest 2028-02-01
+  entries: true
+
+- family: prim28-mi
+  from: 2028-02-22T05:00:00Z   # 2028-02-22 00:00 ET
+  why: Michigan Democratic primary 2028-02-22
+  entries: true
+
+- family: pres28
+  from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
+  why: general election 2028-11-07
+  entries: true
+
+- family: control28
+  from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
+  why: general election 2028-11-07
+  entries: true
+
+- family: sen28
+  from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
+  why: general election 2028-11-07
   entries: true

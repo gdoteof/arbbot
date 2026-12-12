@@ -742,9 +742,9 @@ mod tests {
     /// truth: at Kalshi ask 0.43 the taker fee is
     /// `ceil4(0.07 * 20 * 0.43 * 0.57) = 0.3432` (0.01716/ct) and at PM-US
     /// bid 0.50 it is `round(0.0695 * 0.50 * 0.50 * 20) = 0.35` (0.0175/ct), so
-    /// **0.03466/ct**, not 0.02. Net is 3.53c not 5c, and the APR 5.12%/yr not
+    /// **0.03466/ct**, not 0.02. Net is 3.53c not 5c, and the APR 4.96%/yr not
     /// 7%.
-    /// france-pres-27 resolves 2027-04-25, so ~0.742yr from 2026-07-28.
+    /// france-pres-27 resolves 2027-05-04, so ~0.767yr from 2026-07-28.
     #[test]
     fn melenchon_pays_the_real_both_leg_fee_not_the_flat_two_cents() {
         let mut cx = Cx::default();
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(got.edge, "0.070000");
         assert_eq!(got.fee, "0.034660", "0.01716 kalshi + 0.0175 pmus, per contract");
         assert_eq!(got.net, "0.035340");
-        assert!((got.apr - 5.1215).abs() < 0.01, "expected ~5.12%/yr, got {}", got.apr);
+        assert!((got.apr - 4.9569).abs() < 0.01, "expected ~4.96%/yr, got {}", got.apr);
     }
 
     #[test]

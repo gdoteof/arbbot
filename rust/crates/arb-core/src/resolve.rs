@@ -19,7 +19,7 @@
 /// significant — keep it identical to `_RULES`.
 const RULES: &[(&str, &str, bool)] = &[
     ("xvus-time-poty-26", "2026-12-09", true),
-    ("xvus-france-pres-27", "2027-04-25", true),
+    ("xvus-france-pres-27", "2027-05-04", true),
     ("xvus-brazil-pres-26", "2026-10-25", true),
     ("xvus-nobel-peace-26", "2026-10-09", true),
     ("xvus-fedcut-26", "2026-12-31", false),
@@ -138,7 +138,7 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-u3-26oct", "2026-11-06", true),
     ("xvus-mlb-26-roy", "2026-11-09", true),
     ("xvus-mlb-26-mvp", "2026-11-12", true),
-    ("xvus-nfl-27", "2027-02-11", true),
+    ("xvus-nfl-27", "2027-02-15", true),
     ("xvus-oscars-bestactor-27", "2027-03-16", true),
     ("xvus-oscars-bestactress-27", "2027-03-16", true),
     ("xvus-spotify-26", "2026-12-03", true),
@@ -197,6 +197,74 @@ const RULES: &[(&str, &str, bool)] = &[
     // the day after. The Q4 GDP advance estimate takes its release day.
     ("xvus-cca-27", "2027-01-04", true),
     ("xvus-gdp-26q4", "2027-01-28", true),
+    // The December BLS releases (Employment Situation 01-08, CPI and Real
+    // Earnings 01-13, all 08:30 ET), the 2027 FOMC decisions, the 12-31 AAA
+    // figure and the December Treasury par yields, each on its own day.
+    ("xvus-cpi-26dec", "2027-01-13", true),
+    ("xvus-wages-26dec", "2027-01-13", true),
+    ("xvus-nfp-26dec", "2027-01-08", true),
+    ("xvus-u3-26dec", "2027-01-08", true),
+    ("xvus-fedmtg-27jan", "2027-01-27", true),
+    ("xvus-fedmtg-27mar", "2027-03-17", true),
+    ("xvus-fedmtg-27apr", "2027-04-28", true),
+    ("xvus-gas-26dec", "2027-01-01", false),
+    ("xvus-ust-26dec", "2026-12-31", false),
+    // Awards. The other Oscar categories share the Best Picture row's pad. The
+    // leagues announce their awards one at a time after the regular season, so
+    // those rows take the PM-US event's date, which can only understate APR.
+    // The All-Star row ends with the injury replacements, on game day.
+    ("xvus-oscars-27", "2027-03-16", true),
+    ("xvus-nba-27-allstar", "2027-02-21", true),
+    ("xvus-nba-27-mvp", "2027-05-17", true),
+    ("xvus-nba-27", "2027-06-18", true),
+    ("xvus-nhl-27", "2027-06-09", true),
+    ("xvus-naismith-27", "2027-04-05", true),
+    ("xvus-ballondor-27", "2027-10-31", true),
+    ("xvus-sbads-27", "2027-02-15", true),
+    ("xvus-sbsetlist-27", "2027-02-15", true),
+    ("xvus-time-poty-27", "2027-12-10", true),
+    // Elections take three days for the count, off the runoff where there can be
+    // one: Serbia 01-10, Tampa 04-27, Jacksonville 05-18, Mississippi's
+    // primaries 08-24, Louisiana 11-13, Argentina 11-21.
+    // Greece has not called its election; its row is PM-US's latest date. The
+    // nominee rows precede the general-election rows they share a prefix with.
+    ("xvus-srbpres-26", "2027-01-13", true),
+    ("xvus-chiround1-27", "2027-03-17", true),
+    ("xvus-estparl-27", "2027-03-10", true),
+    ("xvus-wicourt-27", "2027-04-09", true),
+    ("xvus-finparl-27", "2027-04-21", true),
+    ("xvus-tampamayor-27", "2027-04-30", true),
+    ("xvus-jaxmayor-27", "2027-05-21", true),
+    ("xvus-mexdep-27", "2027-06-09", true),
+    ("xvus-grcparl-27", "2027-07-28", true),
+    ("xvus-sen27-mnnom", "2027-08-13", true),
+    ("xvus-gov27-msnom", "2027-08-27", true),
+    ("xvus-gov27-la", "2027-11-16", true),
+    ("xvus-gov27", "2027-11-05", true),
+    ("xvus-columbusmayor-27", "2027-11-05", true),
+    ("xvus-argpres-27", "2027-11-24", true),
+    // 2028. The early-state primaries run 01-22 to 02-29 and share the last
+    // one's date. Nominations are dated at the end of the convention window.
+    // Both venues settle the November races on media calls, except the winner by
+    // name, which Kalshi pays at the inauguration. The Supreme Court row is the
+    // contracts' own deadline.
+    ("xvus-prim28", "2028-03-03", true),
+    ("xvus-sen28-ohnom", "2028-03-24", true),
+    ("xvus-sen28-panom", "2028-04-28", true),
+    ("xvus-sen28-ianom", "2028-06-09", true),
+    ("xvus-sen28-nynom", "2028-06-30", true),
+    ("xvus-sen28-utnom", "2028-06-30", true),
+    ("xvus-sen28-winom", "2028-08-11", true),
+    ("xvus-pres28-demnom", "2028-08-25", true),
+    ("xvus-pres28-repnom", "2028-08-25", true),
+    ("xvus-pres28-demvp", "2028-08-25", true),
+    ("xvus-pres28-repvp", "2028-08-25", true),
+    ("xvus-pres28-winner", "2029-01-21", true),
+    ("xvus-pres28", "2028-11-10", true),
+    ("xvus-control28", "2028-11-10", true),
+    ("xvus-sen28", "2028-11-10", true),
+    ("xvus-gov28", "2028-11-10", true),
+    ("xvus-nextscotus", "2029-01-20", false),
     // November 3 midterms. Both venues settle on media calls (Kalshi at 4 of 8
     // designated sources, PM-US on tertiary-source consensus), so the hold is
     // days, not the January swearing-in Kalshi's expiry reads as. Dated three
@@ -398,7 +466,7 @@ mod tests {
         assert_eq!(resolve_date("xvus-u3-26oct-gt4p1"), Some(("2026-11-06", true)));
         assert_eq!(resolve_date("xvus-mlb-26-roy-nl-salstewart"), Some(("2026-11-09", true)));
         assert_eq!(resolve_date("xvus-mlb-26-mvp-al-yordanalvarez"), Some(("2026-11-12", true)));
-        assert_eq!(resolve_date("xvus-nfl-27-mvp-joshallen"), Some(("2027-02-11", true)));
+        assert_eq!(resolve_date("xvus-nfl-27-mvp-joshallen"), Some(("2027-02-15", true)));
         assert_eq!(resolve_date("xvus-oscars-bestactor-27-mattdamon"), Some(("2027-03-16", true)));
         assert_eq!(resolve_date("xvus-oscars-bestactress-27-annehathaway"), Some(("2027-03-16", true)));
         assert_eq!(resolve_date("xvus-spotify-26-song-us-choosintexas"), Some(("2026-12-03", true)));
@@ -434,7 +502,7 @@ mod tests {
             ("xvus-bestai-26nov-google", "2026-12-01", true),
             ("xvus-time-poty-26-xijinping", "2026-12-09", true),
             ("xvus-spotify-26-artist-us-badbunny", "2026-12-03", true),
-            ("xvus-nfl-27-opoy-joshallen", "2027-02-11", true),
+            ("xvus-nfl-27-opoy-joshallen", "2027-02-15", true),
             ("xvus-oscars-bestpic-27-youcanseeeverything", "2027-03-16", true),
         ] {
             assert_eq!(resolve_date(id), Some((date, est)), "{id}");
@@ -450,6 +518,35 @@ mod tests {
     fn the_families_added_on_11_29_resolve() {
         assert_eq!(resolve_date("xvus-cca-27-bestpic-theodyssey"), Some(("2027-01-04", true)));
         assert_eq!(resolve_date("xvus-gdp-26q4-gt3p5"), Some(("2027-01-28", true)));
+    }
+
+    /// The families added 2026-12-12, and the prefixes that must not shadow
+    /// each other: a nominee row sits above the general-election row it shares a
+    /// prefix with, and the All-Star and MVP rows above the rest of the NBA.
+    #[test]
+    fn the_families_added_on_12_12_resolve() {
+        for (id, date) in [
+            ("xvus-cpi-26dec-coreyoy-gt2p9", "2027-01-13"),
+            ("xvus-fedmtg-27mar-cut25", "2027-03-17"),
+            ("xvus-oscars-27-bestdir-christophernolan", "2027-03-16"),
+            ("xvus-nba-27-allstar-stephencurry", "2027-02-21"),
+            ("xvus-nba-27-mvp-nikolajokic", "2027-05-17"),
+            ("xvus-nba-27-roy-ajdybantsa", "2027-06-18"),
+            ("xvus-gov27-msnomr-tatereeves", "2027-08-27"),
+            ("xvus-gov27-ms-r", "2027-11-05"),
+            ("xvus-gov27-la-r", "2027-11-16"),
+            ("xvus-sen28-ohnomr-jimjordan", "2028-03-24"),
+            ("xvus-sen28-oh-d", "2028-11-10"),
+            ("xvus-pres28-demnom-gavinnewsom", "2028-08-25"),
+            ("xvus-pres28-winner-jdvance", "2029-01-21"),
+            ("xvus-pres28-party-d", "2028-11-10"),
+            ("xvus-pres28-st-wi-d", "2028-11-10"),
+        ] {
+            assert_eq!(resolve_date(id), Some((date, true)), "{id}");
+        }
+        // The 2026 rows beside them are unchanged.
+        assert_eq!(resolve_date("xvus-time-poty-26-lionelmessi"), Some(("2026-12-09", true)));
+        assert_eq!(resolve_date("xvus-fedmtg-26dec-nochng"), Some(("2026-12-09", true)));
     }
 
     /// Every family onboarded 2026-11-20 is dated, and the families it extends
