@@ -344,7 +344,7 @@ async fn ws_session(
         // hiding. Blind ~4% of the time, on a fixed, predictable schedule.
         //
         // Sliced the way `kalshi.rs` slices its sweep, and for the same reason
-        // spelled out over `RESNAP_FULL_S` there. The slice is a single token
+        // spelled out over `RESNAP_BATCH` there. The slice is a single token
         // because `clob.book` takes one token per request regardless, so there
         // is no batching to win by taking more; the cycle is still
         // `resnap_every`, so the floor under every book's age is unchanged, and
