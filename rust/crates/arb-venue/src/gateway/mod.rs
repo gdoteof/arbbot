@@ -167,6 +167,17 @@ pub trait VenueGateway {
 
     fn place(&self, req: &PlaceRequest) -> Result<Self::Order, VenueError>;
     fn cancel(&self, req: &CancelRequest) -> Result<(), VenueError>;
+    /// The most orders one [`Self::cancel_many`] may name; 1 where the venue has
+    /// no such call.
+    fn max_cancel_batch(&self) -> usize {
+        1
+    }
+    /// Cancel several orders in ONE request. `Ok` means for each of them what it
+    /// means on [`Self::cancel`]: the venue took the request, not that the order
+    /// is gone. An error covers them all, and some may have been cancelled.
+    fn cancel_many(&self, _reqs: &[CancelRequest]) -> Result<(), VenueError> {
+        Err(VenueError::NotWired)
+    }
     /// The venue's own id for an order this process PLACED but could not read
     /// the answer for — `Ok(None)` when the venue's own book offers nothing to
     /// hand back.

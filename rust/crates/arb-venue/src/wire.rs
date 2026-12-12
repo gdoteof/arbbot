@@ -71,6 +71,13 @@ pub fn pmus_cancel_body(market_slug: &str) -> Value {
     json!({ "marketSlug": market_slug })
 }
 
+/// PM-US batch cancel body: `(order id, market slug)` pairs, both required.
+pub fn pmus_cancel_many_body(orders: &[(&str, &str)]) -> Value {
+    let orders: Vec<Value> =
+        orders.iter().map(|(id, slug)| json!({ "orderId": id, "marketSlug": slug })).collect();
+    json!({ "orders": orders })
+}
+
 impl Side {
     /// Raw Kalshi side token.
     fn kalshi(self) -> &'static str {

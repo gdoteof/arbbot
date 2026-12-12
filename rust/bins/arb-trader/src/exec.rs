@@ -101,6 +101,17 @@ pub struct ExecCmd {
     pub action: Action,
 }
 
+impl ExecCmd {
+    /// The market it acts on, empty for a command that names none.
+    fn market(&self) -> &str {
+        match &self.action {
+            Action::Place { req, .. } => &req.market,
+            Action::Cancel { req, .. } => req.market_slug.as_deref().unwrap_or_default(),
+            Action::Withdraw { .. } | Action::SweepAndVerify => "",
+        }
+    }
+}
+
 pub struct ExecStats {
     pub hop: Hist,
     pub placed: AtomicU64,
@@ -179,12 +190,13 @@ pub const EXIT_BOOK_UNCONFIRMED: i32 = 18;
 /// channel the engine writes to, and the `waiting` list [`next_ready`] picks from.
 const EXEC_QUEUE: usize = 1024;
 
-/// Cancels and quotes one venue may have on the wire at once. At 8 commands a
-/// second this holds the full rate until the venue takes a second to answer.
+/// Requests carrying cancels or quotes that one venue may have on the wire at
+/// once. At 8 a second this holds the full rate until the venue takes a second to
+/// answer.
 /// Takers are not counted, so a slow venue cannot make a hedge wait for a slot.
 const MAX_IN_FLIGHT: usize = 8;
 
-/// The token bucket's depth: commands that may leave back to back after a quiet
+/// The token bucket's depth: requests that may leave back to back after a quiet
 /// spell. PM-US refuses an IP past 25 requests a second, and other callers here
 /// share that allowance, so this is kept small.
 const BURST: f64 = 2.0;
@@ -192,7 +204,7 @@ const BURST: f64 = 2.0;
 /// Tokens a taker may borrow past an empty bucket, so a hedge does not wait out
 /// the cancels sent just ahead of it. Cancels and quotes repay them, so the rate
 /// holds over any longer spell. The worst second is the rate, the burst and this
-/// credit together: 16 commands.
+/// credit together: 16 requests.
 const TAKER_CREDIT: f64 = 6.0;
 
 /// Wall-clock budget for in-flight PLACES to settle before we verify.
@@ -1097,7 +1109,7 @@ pub fn spawn_executors(
 /// maintains the book. Then the oldest cancel, because it takes down a quote at
 /// a price the engine has rejected, then the oldest quote.
 ///
-/// No market has two commands on the wire. That keeps an amend's place behind
+/// No market has two requests on the wire. That keeps an amend's place behind
 /// the cancel queued ahead of it and a hedge chain's retries in order. It also
 /// keeps PM-US's lost-place recovery, which matches on market and size alone,
 /// from adopting a second order of ours.
@@ -1105,7 +1117,7 @@ pub fn spawn_executors(
 /// A sweep is a barrier. Cancels and quotes stay on their own side of it, and it
 /// is sent only once nothing else is on the wire.
 fn next_ready(waiting: &VecDeque<ExecCmd>, wire: &HashMap<tokio::task::Id, OnWire>) -> Option<usize> {
-    let free = |m: &str| !wire.values().any(|w| w.market == m);
+    let free = |m: &str| is_free(m, wire);
     let room = wire.values().filter(|w| !w.taker).count() < MAX_IN_FLIGHT;
     let (mut sweep, mut cancel, mut quote) = (None, None, None);
     let (mut swept, mut ahead) = (false, false);
@@ -1142,10 +1154,29 @@ fn next_ready(waiting: &VecDeque<ExecCmd>, wire: &HashMap<tokio::task::Id, OnWir
     sweep.or(cancel).or(quote)
 }
 
-/// A command at the venue, as [`next_ready`] needs to know it.
+/// A request at the venue, as [`next_ready`] needs to know it.
 struct OnWire {
-    market: String,
+    /// More than one for a batch of cancels.
+    markets: Vec<String>,
     taker: bool,
+}
+
+fn is_free(market: &str, wire: &HashMap<tokio::task::Id, OnWire>) -> bool {
+    !wire.values().any(|w| w.markets.iter().any(|m| m == market))
+}
+
+/// A cancel that may share a request with others.
+///
+/// Only a first attempt. A batch is refused whole, so a cancel offered again
+/// goes alone, and one PM-US will not take cannot keep failing the rest.
+fn shares_a_request(c: &ExecCmd) -> bool {
+    matches!(
+        &c.action,
+        Action::Cancel {
+            req: CancelRequest { by: CancelBy::VenueId(_), market_slug: Some(_) },
+            attempt: 1
+        }
+    )
 }
 
 /// One venue's order path: what every command on it needs, shared by the tasks
@@ -1236,20 +1267,19 @@ async fn run_executor(
             }
             if pause.is_none() {
                 let cmd = waiting.remove(i).expect("next_ready indexes waiting");
-                ex.count(&cmd);
-                let market = match &cmd.action {
-                    Action::Place { req, .. } => req.market.clone(),
-                    Action::Cancel { req, .. } => req.market_slug.clone().unwrap_or_default(),
+                let mut cmds = ex.with_riders(cmd, &mut waiting, &wire);
+                cmds.iter().for_each(|c| ex.count(c));
+                if matches!(cmds[0].action, Action::SweepAndVerify | Action::Withdraw { .. }) {
                     // Awaited here, so nothing else leaves while it proves the
                     // book.
-                    Action::SweepAndVerify | Action::Withdraw { .. } => {
-                        ex.clone().send(cmd).await;
-                        continue;
-                    }
-                };
-                if ex.sink.is_some() {
-                    let id = running.spawn(ex.clone().send(cmd)).id();
-                    wire.insert(id, OnWire { market, taker });
+                    ex.clone().send(cmds.remove(0)).await;
+                } else if ex.sink.is_some() {
+                    let markets = cmds.iter().map(|c| c.market().to_string()).collect();
+                    let task = match cmds.len() {
+                        1 => running.spawn(ex.clone().send(cmds.remove(0))),
+                        _ => running.spawn(ex.clone().send_cancels(cmds)),
+                    };
+                    wire.insert(task.id(), OnWire { markets, taker });
                 }
                 continue;
             }
@@ -1316,6 +1346,38 @@ impl Executor {
         }
     }
 
+    /// `cmd`, and behind it the waiting cancels that can go in the same request,
+    /// oldest first. A request costs one token however many it carries, so after
+    /// a burst the cancels leave together and the quotes get the rate.
+    ///
+    /// They are picked as [`next_ready`] picks: in a market with nothing on the
+    /// wire, and on this side of a sweep.
+    fn with_riders(
+        &self,
+        cmd: ExecCmd,
+        waiting: &mut VecDeque<ExecCmd>,
+        wire: &HashMap<tokio::task::Id, OnWire>,
+    ) -> Vec<ExecCmd> {
+        let most = match &self.sink {
+            Some(s) if shares_a_request(&cmd) => s.max_cancel_batch(),
+            _ => 1,
+        };
+        let mut out = vec![cmd];
+        let mut i = 0;
+        while out.len() < most && i < waiting.len() {
+            let c = &waiting[i];
+            if matches!(c.action, Action::SweepAndVerify) {
+                break;
+            }
+            if shares_a_request(c) && is_free(c.market(), wire) {
+                out.extend(waiting.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
     /// `placed`/`cancelled` are dequeue counters — `would_place` has always
     /// counted commands that never reached a venue (that is what dry-run IS),
     /// so a discard belongs here too and `exec_sent` remains the count that
@@ -1354,6 +1416,46 @@ impl Executor {
             }
             if is_entry_ioc(p) {
                 tell_engine(&self.acks, ioc_terminal(venue, p, 0)).await;
+            }
+        }
+    }
+
+    /// Carry several cancels to the venue in one request. The answer is for the
+    /// request, so the engine is told the same thing about each.
+    async fn send_cancels(self: Arc<Self>, cmds: Vec<ExecCmd>) {
+        let venue = self.venue;
+        let (reqs, attempts): (Vec<_>, Vec<_>) = cmds
+            .into_iter()
+            .filter_map(|c| match c.action {
+                Action::Cancel { req, attempt } => Some((req, attempt)),
+                _ => None,
+            })
+            .unzip();
+        let n = reqs.len() as u64;
+        let Some(sink) = self.sink.clone() else { return };
+        let sent = reqs.clone();
+        let failure = match tokio::task::spawn_blocking(move || sink.cancel_many(&sent)).await {
+            Ok(Ok(())) => {
+                self.st.sent.fetch_add(n, Ordering::Relaxed);
+                eprintln!("[exec] {venue:?} cancelled {n} in one request");
+                None
+            }
+            Ok(Err(e)) => Some(e.to_string()),
+            Err(e) => Some(format!("executor task panicked: {e}")),
+        };
+        if let Some(e) = &failure {
+            self.st.failed.fetch_add(n, Ordering::Relaxed);
+            eprintln!("[exec] {venue:?} FAILED: {n} cancels in one request: {e}");
+        }
+        for (req, attempt) in reqs.iter().zip(attempts) {
+            let market = req.market_slug.as_deref().unwrap_or_default();
+            tell_engine(
+                &self.acks,
+                cancel_result(venue, &req.by, market, attempt, failure.as_deref()),
+            )
+            .await;
+            if let (Some(w), CancelBy::VenueId(vid), None) = (&self.watch, &req.by, &failure) {
+                w.on_cancelled(vid, Instant::now());
             }
         }
     }
@@ -1930,6 +2032,10 @@ mod tests {
     #[derive(Default)]
     struct Wire {
         wait: Duration,
+        /// What `max_cancel_batch` answers; 0 reads as 1.
+        batch: usize,
+        /// Refuse every batch.
+        refuse_batches: bool,
         /// (market, name) of every call now at the venue.
         now: Mutex<Vec<(String, String)>>,
         /// Every call in arrival order.
@@ -1946,13 +2052,19 @@ mod tests {
             Arc::new(Wire { wait: Duration::from_millis(ms), ..Default::default() })
         }
         fn call(&self, market: &str, name: &str) {
+            self.call_all(&[market], name);
+        }
+        /// One request acting on every market in `markets`.
+        fn call_all(&self, markets: &[&str], name: &str) {
             {
                 let mut now = self.now.lock().unwrap();
                 let sweeping = name == "sweep" || now.iter().any(|(_, n)| n == "sweep");
-                if now.iter().any(|(m, _)| m == market) || (sweeping && !now.is_empty()) {
+                if now.iter().any(|(m, _)| markets.contains(&m.as_str()))
+                    || (sweeping && !now.is_empty())
+                {
                     self.clashes.lock().unwrap().push(format!("{name} during {now:?}"));
                 }
-                now.push((market.into(), name.into()));
+                now.extend(markets.iter().map(|m| (m.to_string(), name.to_string())));
                 let mut most = self.most.lock().unwrap();
                 *most = (*most).max(now.len());
                 self.calls.lock().unwrap().push(name.into());
@@ -1976,6 +2088,24 @@ mod tests {
         fn cancel(&self, r: &CancelRequest) -> Result<(), VenueError> {
             let (CancelBy::VenueId(id) | CancelBy::ClientId(id)) = &r.by;
             self.call(r.market_slug.as_deref().unwrap_or(""), id);
+            Ok(())
+        }
+        fn max_cancel_batch(&self) -> usize {
+            self.batch.max(1)
+        }
+        /// Logged as one call, named by its ids joined with `+`.
+        fn cancel_many(&self, rs: &[CancelRequest]) -> Result<(), VenueError> {
+            let ids: Vec<&str> = rs
+                .iter()
+                .map(|r| match &r.by {
+                    CancelBy::VenueId(id) | CancelBy::ClientId(id) => id.as_str(),
+                })
+                .collect();
+            let markets: Vec<&str> = rs.iter().filter_map(|r| r.market_slug.as_deref()).collect();
+            self.call_all(&markets, &ids.join("+"));
+            if self.refuse_batches {
+                return Err(VenueError::Transport("timed out".into()));
+            }
             Ok(())
         }
         fn cancel_all_open(&self) -> Result<(), VenueError> {
@@ -2143,6 +2273,109 @@ mod tests {
             .chain([on("Q", cancel("c"))])
             .collect();
         assert_eq!(first_100ms(0.0, cmds).await.last().unwrap(), "c");
+    }
+
+    fn batching(ms: u64) -> Wire {
+        Wire { wait: Duration::from_millis(ms), batch: 20, ..Default::default() }
+    }
+
+    fn try_again(oid: &str) -> ExecCmd {
+        let mut c = cancel(oid);
+        if let Action::Cancel { attempt, .. } = &mut c.action {
+            *attempt = 2;
+        }
+        c
+    }
+
+    /// Waiting cancels leave together, 20 to a request, and a request spends one
+    /// token. At this rate nothing is earned while the test looks.
+    #[tokio::test]
+    async fn waiting_cancels_share_requests_and_a_request_costs_one_token() {
+        let sink = Arc::new(batching(0));
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        for i in 0..45 {
+            tx.try_send(on(&format!("M{i}"), cancel(&format!("c{i}")))).unwrap();
+        }
+        let st = stats();
+        let run = tokio::spawn(run_executor(
+            Venue::PolymarketUs, 0.1, Some(sink.clone()), Arc::default(), rx, st.clone(),
+            Arc::new(Halt::default()), None, None,
+        ));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        run.abort();
+        let sizes: Vec<_> = sink.calls().iter().map(|c| c.split('+').count()).collect();
+        assert_eq!(sizes, [20, 20], "BURST is 2 requests");
+        assert!(sink.calls()[0].starts_with("c0+c1+c2+"), "oldest first: {:?}", sink.calls());
+        assert_eq!(st.cancelled.load(Ordering::SeqCst), 40);
+        assert_eq!(st.sent.load(Ordering::SeqCst), 40);
+    }
+
+    /// A batch is refused whole, so a retry goes alone: one cancel the venue
+    /// will not take must not keep failing the others.
+    #[tokio::test]
+    async fn a_cancel_offered_again_goes_alone() {
+        let sink = Arc::new(batching(0));
+        let cmds = vec![
+            on("A", cancel("a")), on("B", try_again("b")), on("C", cancel("c")),
+            on("D", try_again("d")),
+        ];
+        run_on(sink.clone(), 0.0, cmds).await;
+        let mut calls = sink.calls();
+        calls.sort();
+        assert_eq!(calls, ["a+c", "b", "d"]);
+    }
+
+    /// The engine hears about every cancel in a batch, under its own market and
+    /// attempt, whichever way the request went.
+    #[tokio::test]
+    async fn every_cancel_in_a_batch_is_answered() {
+        for refuse in [false, true] {
+            let sink = Arc::new(Wire { refuse_batches: refuse, ..batching(0) });
+            let cmds = vec![on("A", cancel("a")), on("B", cancel("b")), on("C", cancel("c"))];
+            let (st, told) = run_on(sink, 0.0, cmds).await;
+            let told: Vec<_> = told
+                .iter()
+                .map(|m| {
+                    (
+                        m["venue_order_id"].as_str().unwrap(),
+                        m["market_id"].as_str().unwrap(),
+                        m["attempt"].as_u64().unwrap(),
+                        m["ok"].as_bool().unwrap(),
+                    )
+                })
+                .collect();
+            assert_eq!(told, [("a", "A", 1, !refuse), ("b", "B", 1, !refuse), ("c", "C", 1, !refuse)]);
+            assert_eq!(st.failed.load(Ordering::SeqCst), if refuse { 3 } else { 0 });
+        }
+    }
+
+    /// A batch holds every market in it, and takes nothing from a market that is
+    /// busy or from past a sweep.
+    #[tokio::test]
+    async fn a_batch_keeps_its_markets_and_its_side_of_a_sweep() {
+        let sink = Arc::new(batching(60));
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        let run = tokio::spawn(run_executor(
+            Venue::PolymarketUs, 0.0, Some(sink.clone()), Arc::default(), rx, stats(),
+            Arc::new(Halt::default()), None, None,
+        ));
+        tx.send(on("BUSY", taker_place("h"))).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        for c in [
+            on("A", cancel("a")), on("B", cancel("b")), on("BUSY", cancel("busy")),
+            on("B", place("q")), cmd(Action::SweepAndVerify), on("C", cancel("c")),
+            on("D", cancel("d")),
+        ] {
+            tx.try_send(c).unwrap();
+        }
+        drop(tx);
+        run.await.unwrap();
+        sink.clean();
+        let calls = sink.calls();
+        assert_eq!(&calls[..2], ["h", "a+b"], "{calls:?}");
+        let at = |n: &str| calls.iter().position(|c| c == n).unwrap_or_else(|| panic!("{n}: {calls:?}"));
+        assert!(at("busy") < at("sweep") && at("q") < at("sweep"), "{calls:?}");
+        assert_eq!(at("c+d"), calls.len() - 1);
     }
 
     /// The budget holds with several commands on the wire: no more than a burst
