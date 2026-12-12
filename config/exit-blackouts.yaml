@@ -398,3 +398,113 @@
   from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
   why: general election 2028-11-07
   entries: true
+
+- family: chimayor-27
+  from: 2026-12-12T05:00:00Z   # 2026-12-12 00:00 ET
+  until: 2026-12-19T05:00:00Z
+  why: Chicago election board rules on ballot challenges by 2026-12-17; a candidate struck off cannot win
+  entries: true
+
+- family: chiround1-27
+  from: 2026-12-12T05:00:00Z   # 2026-12-12 00:00 ET
+  until: 2026-12-19T05:00:00Z
+  why: Chicago election board rules on ballot challenges by 2026-12-17; a candidate struck off cannot win
+  entries: true
+
+- family: oscars-27-bestcast
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestcine
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: nfp-26dec
+  from: 2027-01-08T05:00:00Z   # 2027-01-08 00:00 ET
+  why: Employment Situation for December, 2027-01-08 08:30 ET; Kalshi closes 08:29
+  entries: true
+
+- family: u3-26dec
+  from: 2027-01-08T05:00:00Z   # 2027-01-08 00:00 ET
+  why: Employment Situation for December, 2027-01-08 08:30 ET; Kalshi closes 08:29
+  entries: true
+
+- family: nba-27-allstar
+  from: 2027-01-18T05:00:00Z   # 2027-01-18 00:00 ET
+  why: All-Star voting closes 2027-01-19; starters, then reserves, then injury replacements follow on unfixed days
+  entries: true
+
+- family: sbsetlist-27
+  from: 2027-02-13T05:00:00Z   # 2027-02-13 00:00 ET
+  why: Super Bowl LXI halftime 2027-02-14
+  entries: true
+
+- family: chiround1-27
+  from: 2027-02-23T05:00:00Z   # 2027-02-23 00:00 ET
+  why: Chicago mayoral first round 2027-02-23
+  entries: true
+
+- family: tampamayor-27
+  from: 2027-03-02T05:00:00Z   # 2027-03-02 00:00 ET
+  until: 2027-03-06T05:00:00Z
+  why: Tampa municipal election 2027-03-02
+  entries: true
+
+- family: estparl-27
+  from: 2027-03-06T22:00:00Z   # 2027-03-07 00:00 Tallinn
+  why: Estonian parliamentary election 2027-03-07
+  entries: true
+
+- family: tampamayor-27
+  from: 2027-04-27T04:00:00Z   # 2027-04-27 00:00 EDT
+  why: Tampa runoff 2027-04-27
+  entries: true
+
+- family: sen27-mnnom
+  from: 2027-08-10T04:00:00Z   # 2027-08-10 00:00 EDT
+  why: Minnesota special Senate primary 2027-08-10
+  entries: true
+
+- family: ballondor-27
+  from: 2027-08-01T04:00:00Z   # 2027-08-01 00:00 EDT
+  why: 2027 Ballon d'Or; a player left off the 30-man list cannot win, and it came out on 08-07 in 2025
+  entries: true
+
+- family: time-poty-27
+  from: 2027-12-01T05:00:00Z   # 2027-12-01 00:00 ET
+  why: TIME 2027 Person of the Year, announcement day not set; opens ahead of the shortlist
+  entries: true
+
+- family: prim28-nm
+  from: 2028-02-15T05:00:00Z   # 2028-02-15 00:00 ET
+  why: New Mexico Democratic primary 2028-02-15
+  entries: true
+
+- family: prim28-va
+  from: 2028-02-29T05:00:00Z   # 2028-02-29 00:00 ET
+  why: Virginia Democratic primary 2028-02-29
+  entries: true
+
+- family: sen28-nynom
+  from: 2028-06-27T04:00:00Z   # 2028-06-27 00:00 EDT
+  why: New York primary 2028-06-27
+  entries: true
+
+- family: pres28-demvp
+  from: 2028-07-01T04:00:00Z   # 2028-07-01 00:00 EDT
+  why: 2028 running mates, named on no fixed day around the summer conventions
+  entries: true
+
+- family: pres28-repvp
+  from: 2028-07-01T04:00:00Z   # 2028-07-01 00:00 EDT
+  why: 2028 running mates, named on no fixed day around the summer conventions
+  entries: true
+
+- family: sen28-winom
+  from: 2028-08-08T04:00:00Z   # 2028-08-08 00:00 EDT
+  why: Wisconsin primary 2028-08-08
+  entries: true
