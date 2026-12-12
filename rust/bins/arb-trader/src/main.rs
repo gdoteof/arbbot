@@ -3285,7 +3285,7 @@ mod policy_wiring_tests {
     use arb_core::model::Level;
 
     /// Deliberately in a family `arb_core::resolve` has a date for:
-    /// `xvus-france-pres-27` resolves 2027-04-25, so the hurdle has a real hold
+    /// `xvus-france-pres-27` resolves 2027-05-04, so the hurdle has a real hold
     /// to annualize over. It is also the family the defect was measured on.
     const REGISTRY: &str = r#"
 relationships:
@@ -3299,7 +3299,7 @@ relationships:
 "#;
 
     /// The as-of day every APR assertion here is measured from. Pinned: the
-    /// hurdle shrinks as 2027-04-25 approaches, so a test reading the wall
+    /// hurdle shrinks as 2027-05-04 approaches, so a test reading the wall
     /// clock would start failing on its own one day.
     const ASOF: &str = "2026-07-29";
 
@@ -3377,7 +3377,7 @@ relationships:
 
     /// THE hurdle, on the family it was measured on. With none, the engine
     /// rests a quote one tick inside the touch — on france-pres-27 that locks
-    /// $0.01 on $4.99 committed until 2027-04-25, which is 0.27%/yr.
+    /// $0.01 on $4.99 committed until 2027-05-04, which is 0.27%/yr.
     #[test]
     fn the_apr_hurdle_reaches_the_live_quoter() {
         let d = scratch("apr");

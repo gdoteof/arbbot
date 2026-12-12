@@ -366,19 +366,17 @@ mod tests {
     fn the_shipped_blackout_file_parses() {
         let text = include_str!("../../../../../config/exit-blackouts.yaml");
         let rows = parse_blackouts(text).unwrap();
-        assert!(rows.iter().any(|(f, _, _, _)| f == "tsla-q3-deliv"));
-        assert!(rows.iter().any(|(f, _, _, _)| f == "nobel-peace-26"));
-        // Kalshi stops trading CPI at 08:25 ET and PM-US trades on past the
-        // 08:30 print, so these two families must never be quoted into it.
+        // Kalshi stops trading these minutes before the 08:30 ET print and PM-US
+        // trades on past it, so they must never be quoted into it.
         let entries = parse_rows(text, true).unwrap();
-        for family in ["cpi-26sep", "gdp-26q3", "cpi-26oct", "nfp-26oct"] {
+        for family in ["cpi-26dec", "wages-26dec", "gdp-26q4"] {
             assert!(entries.iter().any(|(f, _, _, _)| f == family), "{family} must black out entries");
             assert!(rows.iter().any(|(f, _, _, _)| f == family), "{family} must black out exits too");
         }
-        // 00:00 EST on each release day: US clocks leave DST on 2026-11-01.
+        // 00:00 ET on the day: EST in January, EDT from 2027-03-14.
         let from = |family: &str| rows.iter().find(|(f, _, _, _)| f == family).unwrap().1;
-        assert_eq!(from("cpi-26oct"), 1_794_286_800.0, "2026-11-10T05:00:00Z");
-        assert_eq!(from("nfp-26oct"), 1_793_941_200.0, "2026-11-06T05:00:00Z");
+        assert_eq!(from("cpi-26dec"), 1_799_816_400.0, "2027-01-13T05:00:00Z");
+        assert_eq!(from("fedmtg-27apr"), 1_808_884_800.0, "2027-04-28T04:00:00Z");
         // A bounded row covers a reveal that does not decide its family, so
         // some later open row must cover the reveal that does: without one the
         // family trades straight through its own resolution.
