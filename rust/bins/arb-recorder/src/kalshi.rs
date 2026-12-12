@@ -100,13 +100,14 @@ pub fn normalize_ws_trade(msg: &Value, seq: u64) -> Option<TapeEvent> {
 /// new-total YES-denominated deltas.
 #[derive(Default)]
 pub struct KalshiWsBook {
-    sizes: HashMap<(String, String, String), Dec>,
+    /// ticker -> (side, price) -> total.
+    sizes: HashMap<String, HashMap<(String, String), Dec>>,
 }
 
 impl KalshiWsBook {
     pub fn on_snapshot(&mut self, msg: &Value, seq: u64) -> Option<TapeEvent> {
         let ticker = msg.get("market_ticker")?.as_str()?.to_owned();
-        self.sizes.retain(|k, _| k.0 != ticker);
+        let mut sizes = HashMap::new();
         let mut fp = serde_json::Map::new();
         for side in ["yes", "no"] {
             let ladder = msg
@@ -116,11 +117,12 @@ impl KalshiWsBook {
                 .unwrap_or(Value::Array(vec![]));
             for (p, q) in pair_levels(Some(&ladder)) {
                 if let Ok(d) = Dec::parse(&q) {
-                    self.sizes.insert((ticker.clone(), side.to_owned(), p), d);
+                    sizes.insert((side.to_owned(), p), d);
                 }
             }
             fp.insert(format!("{side}_dollars"), ladder);
         }
+        self.sizes.insert(ticker.clone(), sizes);
         Some(normalize_orderbook(&ticker, &Value::Object(fp), seq))
     }
 
@@ -151,14 +153,15 @@ impl KalshiWsBook {
         let side = msg.get("side")?.as_str()?.to_owned();
         let price_str = dec_string(msg.get("price_dollars")?)?;
         let change = Dec::parse(&dec_string(msg.get("delta_fp")?)?).ok()?;
-        let key = (ticker.clone(), side.clone(), price_str.clone());
-        let old = self.sizes.get(&key).copied().unwrap_or(Dec::ZERO);
+        let key = (side.clone(), price_str.clone());
+        let sizes = self.sizes.entry(ticker.clone()).or_default();
+        let old = sizes.get(&key).copied().unwrap_or(Dec::ZERO);
         let mut new_size = old.add(&change);
         if !new_size.is_positive() {
             new_size = Dec::ZERO;
-            self.sizes.remove(&key);
+            sizes.remove(&key);
         } else {
-            self.sizes.insert(key, new_size);
+            sizes.insert(key, new_size);
         }
         let price = Dec::parse(&price_str).ok()?;
         let (yes_side, yes_price) = if side == "yes" {
@@ -195,7 +198,9 @@ impl KalshiCatalog {
     pub fn new(signer: Option<Arc<KalshiSigner>>) -> Self {
         Self {
             client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
+                // Under the 10s after which a feed counts as stale: the sweep
+                // and the gap handler ask from inside the WS read loop.
+                .timeout(Duration::from_secs(5))
                 .build()
                 .expect("reqwest client"),
             base: REST_BASE.to_owned(),
@@ -212,7 +217,10 @@ impl KalshiCatalog {
                     .insert(reqwest::header::HeaderName::from_bytes(k.as_bytes())?, v.parse()?);
             }
         }
-        Ok(self.client.execute(req).await?.error_for_status()?.json().await?)
+        // Without the URL: a slice's names 100 tickers.
+        async { self.client.execute(req).await?.error_for_status()?.json().await }
+            .await
+            .map_err(|e: reqwest::Error| e.without_url().into())
     }
 
     /// Raw `orderbook_fp` ladders. Deliberately NOT a ready-made `TapeEvent`:
@@ -281,8 +289,13 @@ impl KalshiCatalog {
 
     async fn status_batch(&self, chunk: &[String]) -> Result<HashMap<String, String>> {
         let v = self.get("/markets", &[("tickers", &chunk.join(","))]).await?;
+        // An answer without the list says nothing about these tickers, and one
+        // missing from the list is evicted.
+        let Some(markets) = v.get("markets").and_then(Value::as_array) else {
+            anyhow::bail!("no markets in the answer");
+        };
         let mut out = HashMap::new();
-        for m in v.get("markets").and_then(Value::as_array).unwrap_or(&vec![]) {
+        for m in markets {
             if let (Some(t), Some(s)) =
                 (m.get("ticker").and_then(Value::as_str), m.get("status").and_then(Value::as_str))
             {
@@ -707,7 +720,7 @@ mod tests {
     /// The tickers a recorded `/markets/orderbooks` request names.
     fn asked_for(req: &str) -> Vec<String> {
         let line = req.lines().next().unwrap_or("");
-        assert!(line.starts_with("GET /markets/orderbooks?"), "{line}");
+        assert!(line.contains("/markets/orderbooks?"), "{line}");
         line.split([' ', '?', '&'])
             .filter_map(|q| q.strip_prefix("tickers="))
             .map(str::to_owned)
@@ -1040,8 +1053,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A refused slice leaves its books as they were and does not hold up the
-    /// rest of the sweep.
+    fn delta(ticker: &str, seq: i64, change: &str) -> Value {
+        json!({"type": "orderbook_delta", "sid": 1, "seq": seq,
+               "msg": {"market_ticker": ticker, "side": "yes",
+                       "price_dollars": "0.4300", "delta_fp": change}})
+    }
+
+    /// The sweep heals the running totals and not only the published book: the
+    /// change after it lands on the venue's 697, not on the stale 650.
+    #[tokio::test]
+    async fn a_change_after_the_sweep_lands_on_what_the_sweep_read() {
+        let (catalog, _) = stub_orderbook_endpoint().await;
+        let (core, dir) = test_core("heal");
+        let (mut book, mut mseq) = (KalshiWsBook::default(), SeqCounter::default());
+        let fp = json!({"yes_dollars": [["0.4300", "650.00"]], "no_dollars": []});
+        core.on_event(&book.on_rest_snapshot("A", &fp, mseq.next("A")).expect("snapshot"));
+        resnap_slice(&core, &mut book, &mut mseq, &catalog, &["A".to_owned()], 0).await;
+        on_ws_message(&core, &mut book, &mut HashMap::new(), &mut mseq, &delta("A", 1, "-97.00"));
+        let books = snapshot_lines(&core).join("");
+        assert!(books.contains("600.00"), "{books}");
+        assert_eq!(core.gap_count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refused slice leaves its books as they were, does not hold up the rest
+    /// of the sweep, and leaves no hole in the sequence for the next change.
     #[tokio::test]
     async fn a_refused_slice_changes_no_book_and_moves_on() {
         let (core, dir) = test_core("refused");
@@ -1054,6 +1090,10 @@ mod tests {
         let advance = resnap_slice(&core, &mut book, &mut mseq, &catalog, &tickers, 0).await;
         assert_eq!(advance, 1);
         assert!(snapshot_lines(&core).join("").contains("697.00"));
+        on_ws_message(&core, &mut book, &mut HashMap::new(), &mut mseq, &delta("A", 1, "-97.00"));
+        let books = snapshot_lines(&core).join("");
+        assert!(books.contains("600.00"), "{books}");
+        assert_eq!(core.gap_count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1065,6 +1105,7 @@ mod tests {
         let (mut catalog, asked) = stub_orderbook_endpoint().await;
         let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).expect("key");
         let pem = key.to_pkcs8_pem(Default::default()).expect("pem");
+        catalog.base += "/trade-api/v2";
         catalog.signer = Some(Arc::new(KalshiSigner::new("kid".into(), pem.as_bytes()).expect("signer")));
         catalog.orderbooks_fp(&[&"A".to_owned()]).await.expect("answered");
         let req = asked.lock().expect("asked lock")[0].clone();
@@ -1075,7 +1116,7 @@ mod tests {
         assert_eq!(header("kalshi-access-key"), "kid");
         let sig = base64::Engine::decode(
             &base64::engine::general_purpose::STANDARD, header("kalshi-access-signature")).expect("b64");
-        let msg = format!("{}GET/markets/orderbooks", header("kalshi-access-timestamp"));
+        let msg = format!("{}GET/trade-api/v2/markets/orderbooks", header("kalshi-access-timestamp"));
         rsa::pss::VerifyingKey::<sha2::Sha256>::new(key.to_public_key())
             .verify(msg.as_bytes(), &rsa::pss::Signature::try_from(sig.as_slice()).expect("sig"))
             .expect("signature covers timestamp + GET + path");
