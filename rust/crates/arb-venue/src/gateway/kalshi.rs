@@ -39,8 +39,9 @@ const K_FILLS_MAX_PAGES: usize = 5;
 /// `kalshi-orders-list-history-paginated`) and the port dropped the cap. It is
 /// worth restoring now that [`KalshiGateway::recover_place`] puts this walk on a
 /// new trigger: the LONGEST walk is the one that finds nothing, which is exactly
-/// the recovery's `Ours::Absent` path, it runs inside the executor's serial
-/// blocking hop, and each page can cost the transport's own 15s timeout.
+/// the recovery's `Ours::Absent` path, it holds the order's market and every
+/// other recovery on the venue until it ends, and each page can cost the
+/// transport's own 15s timeout.
 ///
 /// An ERROR, not a truncated list, for the same reason as
 /// [`K_FILLS_MAX_PAGES`]: a caller cannot tell a prefix from the whole account,
