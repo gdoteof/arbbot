@@ -740,7 +740,7 @@ struct OwedSweep {
     ///
     /// Without this bit a timed retry offers again while sweep #1 is still
     /// running, and every offer succeeds — the channel has 1024 slots. The
-    /// executor then drains them serially once the venue recovers: N
+    /// executor then runs them one after another once the venue recovers: N
     /// account-wide cancel-alls landing AFTER the halt cleared, on quotes the
     /// quoter has just re-rested and still believes in. That is the failure the
     /// retry gate in `kill_tick` exists to prevent, arriving by another door,
@@ -1174,10 +1174,9 @@ impl Engine {
     /// out BEFORE the per-order cancels the halt is about to emit.
     ///
     /// The order is the point. Both go into ONE per-venue channel drained at
-    /// `--rate-limit` (8/s/venue live) by a single sequential task that awaits
-    /// each venue call inline, so a sweep queued behind C cancels waits out C
-    /// of that budget PLUS their round trips — `(C+1)/8`s on an empty token
-    /// bucket, `(C+1-8)/8` on a full one, the bucket capping at `rate_per_s`.
+    /// `--rate-limit` (8/s/venue live), and a sweep goes out only after every
+    /// command queued ahead of it, so one queued behind C cancels waits about
+    /// `C/8`s plus a round trip.
     /// Measured over the live intent streams, grouping cancels by the tape `ts`
     /// one `pull_quotes` stamps on all of them:
     ///   * the ARMED engine's 11 pulls to 2026-07-29 emitted 21-23 cancels
@@ -1210,8 +1209,8 @@ impl Engine {
     ///
     /// THE COST, which is real: the sweep now blocks the HEAD of that queue
     /// rather than the tail. It is awaited inline and bounded by
-    /// `SweepPolicy::budget` (20s), so the cancels and the one client-id
-    /// escalation per tick behind it wait that long in the worst case. Taken
+    /// `SweepPolicy::budget` (20s), so the cancels behind it wait that long in
+    /// the worst case. Taken
     /// anyway, because the old order was worse in exactly the incident that
     /// matters: each of those 10-12 cancels can burn the transport's 15s
     /// timeout against a venue that has stopped answering, which is minutes
@@ -2036,6 +2035,7 @@ impl Engine {
             // resting and adopted. Must stay 0; each one was live under an id
             // this process had not learned.
             "exec_recovered": self.exec_stats.recovered.load(std::sync::atomic::Ordering::Relaxed),
+            "exec_withdrawn": self.exec_stats.withdrawn.load(std::sync::atomic::Ordering::Relaxed),
             "chan_high_water": self.chan_hw,
             // Four latency metrics on one line, and TWO DIFFERENT WINDOWS. The
             // `_window` suffix is the only thing that says so, and it is on the
@@ -2109,9 +2109,8 @@ impl Engine {
     /// `try_send`s; nothing on this path awaits a venue, so what this histogram
     /// charges the handler is microseconds. The ~1.0s that disconnect took to
     /// clear belongs to the EXECUTOR, which drains ONE per-venue channel at
-    /// `--rate-limit` (8/s/venue) awaiting each call inline — 23 cancels at
-    /// 11-12 per venue is ~1.4s by the arithmetic in `owe_sweeps`, and the
-    /// journal splits it cleanly: FEED DOWN logged 20:13:06.983350, first
+    /// `--rate-limit` (8/s/venue) — 23 cancels at 11-12 per venue is ~1.4s, and
+    /// the journal splits it cleanly: FEED DOWN logged 20:13:06.983350, first
     /// cancel completed 97ms later at 20:13:07.080657, last at 20:13:08.113269.
     ///
     /// So a post-PR `decision_latency: {max_ns: 1e9}` is NOT "a FEED_DOWN,
@@ -3279,6 +3278,7 @@ fn test_engine(cfg: RunCfg) -> Engine {
             sent: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             recovered: AtomicU64::new(0),
+            withdrawn: AtomicU64::new(0),
         }),
         &HashMap::new(),
         // These tests drive the hedge and fill paths directly, never
@@ -3466,6 +3466,7 @@ mod feed_wiring_tests {
             sent: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             recovered: AtomicU64::new(0),
+            withdrawn: AtomicU64::new(0),
         })
     }
 
@@ -3507,6 +3508,7 @@ mod feed_wiring_tests {
                 cmds.push(match c.action {
                     Action::SweepAndVerify => "sweep",
                     Action::Cancel { .. } => "cancel",
+                    Action::Withdraw { .. } => "withdraw",
                     Action::Place { .. } => "place",
                 });
             }
@@ -3661,8 +3663,8 @@ mod feed_wiring_tests {
     /// **THE ORDER OF A HALT.** The sweep goes out BEFORE the per-order
     /// cancels, and it used to go out last.
     ///
-    /// Both land in one per-venue channel drained at `--rate` (8/s live) by a
-    /// loop that awaits each venue call inline, so a sweep queued behind N
+    /// Both land in one per-venue channel drained at `--rate` (8/s live), and a
+    /// sweep waits for what is ahead of it, so one queued behind N
     /// cancels is dequeued N/8 seconds after the halt — and every one of those
     /// cancels is subsumed by the account-wide `cancel_all_open` the sweep
     /// issues on both venues. The whole rate budget was being spent on
@@ -3908,7 +3910,7 @@ mod feed_wiring_tests {
     ///
     /// A purely timed retry offers again while sweep #1 is still running and
     /// every offer SUCCEEDS: the channel has 1024 slots. The executor then drains
-    /// them serially once the venue recovers — N account-wide cancel-alls landing
+    /// them one after another once the venue recovers — N account-wide cancel-alls landing
     /// after the halt cleared, on quotes the quoter has just re-rested and still
     /// believes in. Once per attempt, where base manages it only once per halt.
     #[tokio::test(start_paused = true)]

@@ -47,6 +47,13 @@ pub enum Action {
     /// the wire alongside 2. `0` means unnumbered: an escalation, or a dry run,
     /// whose answer must never be matched to a numbered attempt.
     Cancel { req: CancelRequest, attempt: u32 },
+    /// Drop the MAKER place of `order_id` if this executor still holds it.
+    ///
+    /// For a cancel decided before the place was acked, when the venue has no
+    /// id to cancel by. It never reaches a wire. A place it finds is answered
+    /// with an accepted `cancel_result`; one already sent is left to the cancel
+    /// that follows its ack.
+    Withdraw { order_id: String },
     /// Cancel EVERYTHING resting on this venue and verify it is gone.
     ///
     /// The kill switch's per-quote cancels only reach orders the engine still
@@ -109,6 +116,8 @@ pub struct ExecStats {
     /// unaddressable by any cancel, and a fill on it would have arrived under an
     /// id nothing could attribute. Never routine; must never be silent.
     pub recovered: AtomicU64,
+    /// Places cancelled while still queued here, so never sent.
+    pub withdrawn: AtomicU64,
 }
 
 // -------------------------------------------------------------- the halt ---
@@ -167,8 +176,18 @@ pub const EXIT_ORDERS_LEFT_RESTING: i32 = 17;
 pub const EXIT_BOOK_UNCONFIRMED: i32 = 18;
 
 /// How many commands one venue's executor holds in each of its two buffers: the
-/// channel the engine writes to, and the `waiting` list [`next_cmd`] picks from.
+/// channel the engine writes to, and the `waiting` list [`next_ready`] picks from.
 const EXEC_QUEUE: usize = 1024;
+
+/// Cancels and quotes one venue may have on the wire at once. At 8 commands a
+/// second this holds the full rate until the venue takes a second to answer.
+/// Takers are not counted, so a slow venue cannot make a hedge wait for a slot.
+const MAX_IN_FLIGHT: usize = 8;
+
+/// The token bucket's depth: commands that may leave back to back after a quiet
+/// spell. PM-US refuses an IP past 25 requests a second, and other callers here
+/// share that allowance, so the worst second is the rate plus this.
+const BURST: f64 = 2.0;
 
 /// Wall-clock budget for in-flight PLACES to settle before we verify.
 ///
@@ -882,8 +901,8 @@ fn ioc_terminal(venue: Venue, req: &PlaceRequest, cum: i64) -> serde_json::Value
         "cum_qty": cum, "ts_local_ns": now_ns()})
 }
 
-/// Poll outside the serial executor: an unreadable IOC must retain its capital
-/// without delaying hedge placements or cancels. Only terminal venue evidence
+/// Poll outside the executor: an unreadable IOC must retain its capital
+/// without holding its market. Only terminal venue evidence
 /// releases unused capacity; an elapsed timeout never does.
 fn track_entry_ioc(
     venue: Venue, req: &PlaceRequest, vid: &str, sink: Arc<dyn OrderSink>,
@@ -1035,6 +1054,7 @@ pub fn spawn_executors(
         sent: AtomicU64::new(0),
         failed: AtomicU64::new(0),
         recovered: AtomicU64::new(0),
+        withdrawn: AtomicU64::new(0),
     });
     let mut txs = HashMap::new();
     // Every executor can READ every venue: a hedge chain crosses venues once
@@ -1065,32 +1085,75 @@ pub fn spawn_executors(
     (txs, stats)
 }
 
-/// The next command for a venue: the oldest TAKER in `waiting` if there is one,
-/// otherwise the oldest command. A hedge closes a naked leg and a cancel or a
-/// quote only maintains the book, so at 8 commands a second a hedge must not
-/// wait behind a burst of them. Takers keep their order among themselves, which
-/// is what a hedge chain's retries rely on. `waiting` reads `EXEC_QUEUE` commands
-/// ahead, so a taker further back than that waits its turn.
-async fn next_cmd(
-    rx: &mut mpsc::Receiver<ExecCmd>,
-    waiting: &mut VecDeque<ExecCmd>,
-) -> Option<ExecCmd> {
-    while waiting.len() < EXEC_QUEUE {
-        match rx.try_recv() {
-            Ok(cmd) => waiting.push_back(cmd),
-            Err(_) => break,
+/// Which of `waiting` to send next, or `None` if nothing may go yet.
+///
+/// The oldest TAKER first: a hedge closes a naked leg, and everything else only
+/// maintains the book. Then the oldest cancel, because it takes down a quote at
+/// a price the engine has rejected, then the oldest quote.
+///
+/// `busy` holds the market of every command on the wire, and no market has two.
+/// That keeps an amend's place behind its cancel and a hedge chain's retries in
+/// order, and it keeps PM-US's lost-place recovery, which matches on market and
+/// size alone, from adopting a second order of ours.
+///
+/// A sweep is a barrier. Cancels and quotes stay on their own side of it, and it
+/// is sent only once nothing else is on the wire.
+fn next_ready(waiting: &VecDeque<ExecCmd>, busy: &HashMap<tokio::task::Id, String>) -> Option<usize> {
+    let free = |m: &str| !busy.values().any(|b| b == m);
+    let room = busy.len() < MAX_IN_FLIGHT;
+    let (mut sweep, mut cancel, mut quote) = (None, None, None);
+    let (mut swept, mut ahead) = (false, false);
+    for (i, c) in waiting.iter().enumerate() {
+        match &c.action {
+            Action::Place { req, .. } if is_taker(req) => {
+                if free(&req.market) {
+                    return Some(i);
+                }
+            }
+            _ if swept => {}
+            Action::SweepAndVerify => {
+                swept = true;
+                if !ahead && busy.is_empty() {
+                    sweep = Some(i);
+                }
+            }
+            Action::Place { req, .. } => {
+                ahead = true;
+                if quote.is_none() && room && free(&req.market) {
+                    quote = Some(i);
+                }
+            }
+            Action::Cancel { req, .. } => {
+                ahead = true;
+                if cancel.is_none() && room && free(req.market_slug.as_deref().unwrap_or_default()) {
+                    cancel = Some(i);
+                }
+            }
+            // `Executor::admit` never queues one.
+            Action::Withdraw { .. } => {}
         }
     }
-    let taker = waiting
-        .iter()
-        .position(|c| matches!(&c.action, Action::Place { req, .. } if is_taker(req)));
-    match taker {
-        Some(i) => waiting.remove(i),
-        None => match waiting.pop_front() {
-            Some(cmd) => Some(cmd),
-            None => rx.recv().await,
-        },
-    }
+    sweep.or(cancel).or(quote)
+}
+
+/// One venue's order path: what every command on it needs, shared by the tasks
+/// that have one on the wire.
+struct Executor {
+    venue: Venue,
+    /// `None` is a dry run: commands are counted and dropped.
+    sink: Option<Arc<dyn OrderSink>>,
+    peers: Arc<HashMap<Venue, Arc<dyn OrderSink>>>,
+    st: Arc<ExecStats>,
+    halt: Arc<Halt>,
+    acks: Option<mpsc::Sender<crate::feed::FeedMsg>>,
+    watch: Option<Arc<crate::maker_fills::MakerFills>>,
+    /// Venue ids this executor has taken responsibility for. It is the scope of
+    /// the lost-response recovery below: an id in here is an order we already
+    /// know about, so it can never be handed back as a NEW one — which is what
+    /// stops the recovery re-adopting our own order off a resting list that lags
+    /// a write. Grows with places made, never pruned: forgetting an id we once
+    /// claimed is the direction that adopts the wrong order.
+    claimed: std::sync::Mutex<HashSet<String>>,
 }
 
 /// One venue's executor loop. A free function rather than an inline closure so
@@ -1108,67 +1171,174 @@ async fn run_executor(
     acks: Option<mpsc::Sender<crate::feed::FeedMsg>>,
     watch: Option<Arc<crate::maker_fills::MakerFills>>,
 ) {
-    let mut tokens = rate_per_s.max(0.0);
+    let ex = Arc::new(Executor {
+        venue, sink, peers, st, halt, acks, watch,
+        claimed: Default::default(),
+    });
+    let mut tokens = BURST;
     let mut last = Instant::now();
-    // Venue ids this executor has taken responsibility for. It is the scope of
-    // the lost-response recovery below: an id in here is an order we already
-    // know about, so it can never be handed back as a NEW one — which is what
-    // stops the recovery re-adopting our own order off a resting list that lags
-    // a write. Grows with places made, never pruned: forgetting an id we once
-    // claimed is the direction that adopts the wrong order.
-    let mut claimed: HashSet<String> = HashSet::new();
-    let mut waiting = VecDeque::new();
-    while let Some(cmd) = next_cmd(&mut rx, &mut waiting).await {
-        st.hop.record(cmd.t_read.elapsed().as_nanos() as u64);
-        // `placed`/`cancelled` are dequeue counters — `would_place` has always
-        // counted commands that never reached a venue (that is what dry-run IS),
-        // so a discard belongs here too and `exec_sent` remains the count that
-        // actually touched a wire. Incremented before the token bucket rather
-        // than after it; totals are identical either way.
-        match &cmd.action {
-            Action::Place { .. } => st.placed.fetch_add(1, Ordering::Relaxed),
-            Action::Cancel { .. } | Action::SweepAndVerify => {
-                st.cancelled.fetch_add(1, Ordering::Relaxed)
+    let mut waiting: VecDeque<ExecCmd> = VecDeque::new();
+    let mut running = tokio::task::JoinSet::new();
+    // The market of each task in `running`. Keyed by task, so one that panics
+    // still frees its market.
+    let mut busy: HashMap<tokio::task::Id, String> = HashMap::new();
+    let mut open = true;
+    loop {
+        while open && waiting.len() < EXEC_QUEUE {
+            match rx.try_recv() {
+                Ok(cmd) => ex.admit(cmd, &mut waiting).await,
+                Err(mpsc::error::TryRecvError::Empty) => break,
+                Err(mpsc::error::TryRecvError::Disconnected) => open = false,
             }
-        };
+        }
+        while let Some(done) = running.try_join_next_with_id() {
+            finished(venue, &mut busy, done);
+        }
         // THE QUIESCENCE GATE. Checked before the token bucket, so a thousand
         // queued places are dropped instantly instead of trickling out at the
         // rate limit while the sweep tries to verify an empty book behind them.
-        if halt.is_on() {
-            if let Action::Place { req: p, .. } = &cmd.action {
-                let n = halt.count_discard(p);
-                // A discarded taker is a leg that was meant to CLOSE something,
-                // so it always gets a line however many there are; makers are
-                // noise past the first few.
-                if n <= 3 || is_taker(p) {
-                    eprintln!(
-                        "[exec] {venue:?}: HALTED — discarding queued {} {} ({} @{})",
-                        if is_taker(p) { "TAKER place (possible naked leg!)" } else { "place" },
-                        p.client_order_id,
-                        p.market,
-                        p.price
-                    );
+        if ex.halt.is_on() {
+            ex.discard_places(&mut waiting).await;
+        }
+        let mut pause = None;
+        if let Some(i) = next_ready(&waiting, &busy) {
+            if rate_per_s > 0.0 {
+                // token bucket: this venue's API budget, owned here
+                let now = Instant::now();
+                tokens = (tokens + now.duration_since(last).as_secs_f64() * rate_per_s).min(BURST);
+                last = now;
+                if tokens < 1.0 {
+                    pause = Some(Duration::from_secs_f64((1.0 - tokens) / rate_per_s));
+                } else {
+                    tokens -= 1.0;
                 }
-                if is_entry_ioc(p) {
-                    tell_engine(&acks, ioc_terminal(venue, p, 0)).await;
+            }
+            if pause.is_none() {
+                let cmd = waiting.remove(i).expect("next_ready indexes waiting");
+                ex.count(&cmd);
+                let market = match &cmd.action {
+                    Action::Place { req, .. } => req.market.clone(),
+                    Action::Cancel { req, .. } => req.market_slug.clone().unwrap_or_default(),
+                    // Awaited here, so nothing else leaves while it proves the
+                    // book.
+                    Action::SweepAndVerify | Action::Withdraw { .. } => {
+                        ex.clone().send(cmd).await;
+                        continue;
+                    }
+                };
+                if ex.sink.is_some() {
+                    let id = running.spawn(ex.clone().send(cmd)).id();
+                    busy.insert(id, market);
                 }
                 continue;
             }
         }
-        if rate_per_s > 0.0 {
-            // token bucket: this venue's API budget, owned here
-            loop {
-                let now = Instant::now();
-                tokens =
-                    (tokens + now.duration_since(last).as_secs_f64() * rate_per_s).min(rate_per_s);
-                last = now;
-                if tokens >= 1.0 {
-                    tokens -= 1.0;
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+        if !open && waiting.is_empty() && running.is_empty() {
+            return;
+        }
+        tokio::select! {
+            cmd = rx.recv(), if open && waiting.len() < EXEC_QUEUE => match cmd {
+                Some(cmd) => ex.admit(cmd, &mut waiting).await,
+                None => open = false,
+            },
+            Some(done) = running.join_next_with_id() => finished(venue, &mut busy, done),
+            _ = tokio::time::sleep(pause.unwrap_or_default()), if pause.is_some() => {}
+        }
+    }
+}
+
+/// Free the market a finished task held.
+fn finished(
+    venue: Venue,
+    busy: &mut HashMap<tokio::task::Id, String>,
+    done: Result<(tokio::task::Id, ()), tokio::task::JoinError>,
+) {
+    let id = match done {
+        Ok((id, ())) => id,
+        Err(e) => {
+            eprintln!("[exec] {venue:?}: a command's task died: {e}");
+            e.id()
+        }
+    };
+    busy.remove(&id);
+}
+
+impl Executor {
+    /// Take one command off the engine's channel: queue it, or, for a cancel of
+    /// a maker place still queued here, drop the place and say it is cancelled.
+    ///
+    /// A cancel by OUR id does the same, and has to: cancels overtake quotes, so
+    /// it would reach the venue ahead of the very place it names.
+    async fn admit(&self, cmd: ExecCmd, waiting: &mut VecDeque<ExecCmd>) {
+        let oid = match &cmd.action {
+            Action::Withdraw { order_id } => order_id,
+            Action::Cancel { req: CancelRequest { by: CancelBy::ClientId(c), .. }, .. } => c,
+            _ => return waiting.push_back(cmd),
+        };
+        let queued = waiting.iter().enumerate().find_map(|(i, c)| match &c.action {
+            Action::Place { req, .. } if req.client_order_id == *oid && !is_taker(req) => {
+                Some((i, req.market.clone()))
+            }
+            _ => None,
+        });
+        match queued {
+            Some((i, market)) => {
+                waiting.remove(i);
+                self.st.withdrawn.fetch_add(1, Ordering::Relaxed);
+                let by = CancelBy::ClientId(oid.clone());
+                tell_engine(&self.acks, cancel_result(self.venue, &by, &market, 0, None)).await;
+            }
+            None if matches!(cmd.action, Action::Withdraw { .. }) => {}
+            None => waiting.push_back(cmd),
+        }
+    }
+
+    /// `placed`/`cancelled` are dequeue counters — `would_place` has always
+    /// counted commands that never reached a venue (that is what dry-run IS),
+    /// so a discard belongs here too and `exec_sent` remains the count that
+    /// actually touched a wire.
+    fn count(&self, cmd: &ExecCmd) {
+        self.st.hop.record(cmd.t_read.elapsed().as_nanos() as u64);
+        match &cmd.action {
+            Action::Place { .. } => self.st.placed.fetch_add(1, Ordering::Relaxed),
+            Action::Cancel { .. } | Action::SweepAndVerify | Action::Withdraw { .. } => {
+                self.st.cancelled.fetch_add(1, Ordering::Relaxed)
+            }
+        };
+    }
+
+    /// Drop every queued place: the halt is on and none may reach the venue.
+    async fn discard_places(&self, waiting: &mut VecDeque<ExecCmd>) {
+        let venue = self.venue;
+        let (places, rest): (VecDeque<_>, VecDeque<_>) =
+            waiting.drain(..).partition(|c| matches!(c.action, Action::Place { .. }));
+        *waiting = rest;
+        for cmd in places {
+            self.count(&cmd);
+            let Action::Place { req: p, .. } = &cmd.action else { continue };
+            let n = self.halt.count_discard(p);
+            // A discarded taker is a leg that was meant to CLOSE something,
+            // so it always gets a line however many there are; makers are
+            // noise past the first few.
+            if n <= 3 || is_taker(p) {
+                eprintln!(
+                    "[exec] {venue:?}: HALTED — discarding queued {} {} ({} @{})",
+                    if is_taker(p) { "TAKER place (possible naked leg!)" } else { "place" },
+                    p.client_order_id,
+                    p.market,
+                    p.price
+                );
+            }
+            if is_entry_ioc(p) {
+                tell_engine(&self.acks, ioc_terminal(venue, p, 0)).await;
             }
         }
+    }
+
+    /// Carry one command to the venue, and the venue's answer to the engine.
+    async fn send(self: Arc<Self>, cmd: ExecCmd) {
+        let Executor { venue, sink, peers, st, halt, acks, watch, claimed } = &*self;
+        let venue = *venue;
         let Some(sink) = sink.clone() else {
             // dry-run: counted, dropped. A SWEEP still answers. A venue this
             // process holds no sink for is one it has never placed an order at,
@@ -1189,9 +1359,9 @@ async fn run_executor(
             // is the mixed one, which is every armed session: Kalshi and PM-US
             // hold sinks, INTL never does.
             if matches!(cmd.action, Action::SweepAndVerify) {
-                tell_engine(&acks, sweep_result(venue, None)).await;
+                tell_engine(acks, sweep_result(venue, None)).await;
             }
-            continue;
+            return;
         };
         // A hedge RETRY asks the venue about the attempt it supersedes BEFORE
         // it re-places. Here rather than in the engine because the answer and
@@ -1240,7 +1410,7 @@ async fn run_executor(
                         hedge_retries_refused()
                     );
                     tell_engine(
-                        &acks,
+                        acks,
                         serde_json::json!({
                             "kind": "fill",
                             "venue": prior.venue.as_str(),
@@ -1251,7 +1421,7 @@ async fn run_executor(
                         }),
                     )
                     .await;
-                    continue;
+                    return;
                 }
                 crate::sink::PriorAttempt::Unreadable(why) => {
                     HEDGE_RETRIES_REFUSED.fetch_add(1, Ordering::Relaxed);
@@ -1271,7 +1441,7 @@ async fn run_executor(
                         req.price,
                         hedge_retries_refused()
                     );
-                    continue;
+                    return;
                 }
             }
         }
@@ -1292,9 +1462,12 @@ async fn run_executor(
             // Both outcomes, not just the good one: the failure is the whole
             // reason this channel exists (`sweep_result`), and a sweep that
             // reports nothing is one the engine has to assume the worst of.
-            tell_engine(&acks, sweep_result(venue, failure.as_deref())).await;
-            continue;
+            tell_engine(acks, sweep_result(venue, failure.as_deref())).await;
+            return;
         }
+        let claim = |vid: String| {
+            claimed.lock().unwrap_or_else(|e| e.into_inner()).insert(vid);
+        };
         // The gateways block; running one on this worker would stall
         // every other task on it.
         let st2 = st.clone();
@@ -1305,7 +1478,7 @@ async fn run_executor(
         // response is lost needs the whole request to find the order by.
         let placing = match &cmd.action {
             Action::Place { req, .. } => Some(req.clone()),
-            Action::Cancel { .. } | Action::SweepAndVerify => None,
+            _ => None,
         };
         // ...and what a cancel was addressed to, and as which attempt, for the
         // same reason: the engine cannot learn a cancel's outcome any other way.
@@ -1313,7 +1486,7 @@ async fn run_executor(
             Action::Cancel { req, attempt } => {
                 Some((req.by.clone(), req.market_slug.clone().unwrap_or_default(), *attempt))
             }
-            Action::Place { .. } | Action::SweepAndVerify => None,
+            _ => None,
         };
         // The latch can flip between the check above and here. `enter` closes
         // that window and counts the discard; the guard rides INTO the blocking
@@ -1321,21 +1494,21 @@ async fn run_executor(
         // actually answered.
         let Some(guard) = halt.enter(match &cmd.action {
             Action::Place { req, .. } => Some(req),
-            Action::Cancel { .. } | Action::SweepAndVerify => None,
+            _ => None,
         }) else {
             eprintln!("[exec] {venue:?}: HALTED mid-dispatch — place discarded, not sent");
             if let Some(p) = placing.as_ref().filter(|p| is_entry_ioc(p)) {
-                tell_engine(&acks, ioc_terminal(venue, p, 0)).await;
+                tell_engine(acks, ioc_terminal(venue, p, 0)).await;
             }
-            continue;
+            return;
         };
         let res = tokio::task::spawn_blocking(move || {
             let _g = guard;
             match &cmd.action {
                 Action::Place { req, .. } => sink.place(req).map(Some),
                 Action::Cancel { req, .. } => sink.cancel(req).map(|_| None),
-                // handled above, before this dispatch
-                Action::SweepAndVerify => Ok(None),
+                // A sweep is handled above, and a withdrawal never gets here.
+                Action::SweepAndVerify | Action::Withdraw { .. } => Ok(None),
             }
         })
         .await;
@@ -1352,9 +1525,9 @@ async fn run_executor(
                 match (venue_oid, &placing) {
                     (Some(vid), Some(p)) => {
                         eprintln!("[exec] {venue:?} placed {} -> {vid}", p.client_order_id);
-                        claimed.insert(vid.clone());
+                        claim(vid.clone());
                         tell_engine(
-                            &acks,
+                            acks,
                             serde_json::json!({
                                 "kind": "order_ack",
                                 "venue": venue.as_str(),
@@ -1368,7 +1541,7 @@ async fn run_executor(
                         if let Some(w) = watch.as_ref().filter(|_| !is_taker(p)) {
                             w.on_ack(&vid, &p.market, Instant::now());
                         }
-                        track_entry_ioc(venue, p, &vid, sink2.clone(), &acks);
+                        track_entry_ioc(venue, p, &vid, sink2.clone(), acks);
                     }
                     _ => eprintln!("[exec] {venue:?} cancelled"),
                 }
@@ -1380,7 +1553,7 @@ async fn run_executor(
                 unreadable = place_answer_was_lost(&e);
                 if !unreadable {
                     if let Some(p) = placing.as_ref().filter(|p| is_entry_ioc(p)) {
-                        tell_engine(&acks, ioc_terminal(venue, p, 0)).await;
+                        tell_engine(acks, ioc_terminal(venue, p, 0)).await;
                     }
                 }
                 // THE VENUE SAID "NOT THIS MARKET, NOT YET", and until now
@@ -1398,7 +1571,7 @@ async fn run_executor(
                 // nothing.
                 if let (Some(p), Retry::MarketHalted) = (&placing, e.retry()) {
                     tell_engine(
-                        &acks,
+                        acks,
                         serde_json::json!({
                             "kind": "place_result",
                             "venue": venue.as_str(),
@@ -1424,7 +1597,7 @@ async fn run_executor(
             }
         };
         if let Some((by, market, attempt)) = &cancelling {
-            tell_engine(&acks, cancel_result(venue, by, market, *attempt, failure.as_deref()))
+            tell_engine(acks, cancel_result(venue, by, market, *attempt, failure.as_deref()))
                 .await;
             // An accepted cancel is no evidence the order did not fill first.
             if let (Some(w), CancelBy::VenueId(vid), None) = (&watch, by, &failure) {
@@ -1446,12 +1619,12 @@ async fn run_executor(
         // down while killed: the sweep is already cancelling EVERYTHING and
         // proving it, which reaches this order without needing its id, and the
         // read would compete with the only evidence the halt accepts.
-        let (Some(p), true, false) = (&placing, unreadable, halt.is_on()) else { continue };
-        let (req, mine, recovery_sink) = (p.clone(), claimed.clone(), sink2.clone());
+        let (Some(p), true, false) = (&placing, unreadable, halt.is_on()) else { return };
+        let (req, mine, recovery_sink) = (p.clone(), claimed.lock().unwrap_or_else(|e| e.into_inner()).clone(), sink2.clone());
         match tokio::task::spawn_blocking(move || recovery_sink.recover_place(&req, &mine)).await {
             Ok(Ok(Some(vid))) => {
                 st2.recovered.fetch_add(1, Ordering::Relaxed);
-                claimed.insert(vid.clone());
+                claim(vid.clone());
                 // NOT "is RESTING". Kalshi's recovery searches its whole order
                 // history, so an adopted order may already be EXECUTED — which
                 // is the case an operator reading this line most needs to know
@@ -1466,7 +1639,7 @@ async fn run_executor(
                     p.client_order_id, p.market, p.price
                 );
                 tell_engine(
-                    &acks,
+                    acks,
                     serde_json::json!({
                         "kind": "order_ack",
                         "venue": venue.as_str(),
@@ -1480,7 +1653,7 @@ async fn run_executor(
                 if let Some(w) = watch.as_ref().filter(|_| !is_taker(p)) {
                     w.on_ack(&vid, &p.market, Instant::now());
                 }
-                track_entry_ioc(venue, p, &vid, sink2.clone(), &acks);
+                track_entry_ioc(venue, p, &vid, sink2.clone(), acks);
             }
             Ok(Ok(None)) => {}
             Ok(Err(e)) => eprintln!(
@@ -1714,15 +1887,304 @@ mod tests {
         }
     }
 
-    /// A fill that reaches a cap queues a burst of cancels, and the next fill's
-    /// hedge must not wait out that burst at 8 a second.
+    /// Takers, then cancels, then quotes, each oldest first.
     #[tokio::test]
-    async fn a_queued_taker_goes_ahead_of_cancels_and_quotes() {
+    async fn takers_go_first_then_cancels_then_quotes() {
         let sink = Arc::new(Recorder::default());
         let cmds =
             vec![cancel("c1"), place("q1"), taker_place("h1"), cancel("c2"), taker_place("h2")];
         drain(sink.clone(), Arc::new(Halt::default()), cmds).await;
-        assert_eq!(*sink.calls.lock().unwrap(), ["h1", "h2", "c1", "q1", "c2"]);
+        assert_eq!(*sink.calls.lock().unwrap(), ["h1", "h2", "c1", "c2", "q1"]);
+    }
+
+    /// A venue that takes `wait` to answer, and records what was on the wire
+    /// together.
+    #[derive(Default)]
+    struct Wire {
+        wait: Duration,
+        /// (market, name) of every call now at the venue.
+        now: Mutex<Vec<(String, String)>>,
+        /// Every call in arrival order.
+        calls: Mutex<Vec<String>>,
+        /// The most calls at once.
+        most: Mutex<usize>,
+        /// Calls that arrived while another in their market was on the wire, and
+        /// calls that overlapped a sweep. Must stay empty.
+        clashes: Mutex<Vec<String>>,
+    }
+
+    impl Wire {
+        fn taking(ms: u64) -> Arc<Self> {
+            Arc::new(Wire { wait: Duration::from_millis(ms), ..Default::default() })
+        }
+        fn call(&self, market: &str, name: &str) {
+            {
+                let mut now = self.now.lock().unwrap();
+                let sweeping = name == "sweep" || now.iter().any(|(_, n)| n == "sweep");
+                if now.iter().any(|(m, _)| m == market) || (sweeping && !now.is_empty()) {
+                    self.clashes.lock().unwrap().push(format!("{name} during {now:?}"));
+                }
+                now.push((market.into(), name.into()));
+                let mut most = self.most.lock().unwrap();
+                *most = (*most).max(now.len());
+                self.calls.lock().unwrap().push(name.into());
+            }
+            std::thread::sleep(self.wait);
+            self.now.lock().unwrap().retain(|(_, n)| n != name);
+        }
+        fn calls(&self) -> Vec<String> {
+            self.calls.lock().unwrap().clone()
+        }
+        fn clean(&self) {
+            assert_eq!(*self.clashes.lock().unwrap(), Vec::<String>::new());
+        }
+    }
+
+    impl OrderSink for Wire {
+        fn place(&self, r: &PlaceRequest) -> Result<String, VenueError> {
+            self.call(&r.market, &r.client_order_id);
+            Ok(format!("venue-{}", r.client_order_id))
+        }
+        fn cancel(&self, r: &CancelRequest) -> Result<(), VenueError> {
+            let (CancelBy::VenueId(id) | CancelBy::ClientId(id)) = &r.by;
+            self.call(r.market_slug.as_deref().unwrap_or(""), id);
+            Ok(())
+        }
+        fn cancel_all_open(&self) -> Result<(), VenueError> {
+            self.call("", "sweep");
+            Ok(())
+        }
+        fn resting_order_ids(&self) -> Result<Vec<String>, VenueError> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// The same command, in another market.
+    fn on(market: &str, mut c: ExecCmd) -> ExecCmd {
+        match &mut c.action {
+            Action::Place { req, .. } => req.market = market.into(),
+            Action::Cancel { req, .. } => req.market_slug = Some(market.into()),
+            _ => {}
+        }
+        c
+    }
+
+    fn cmd(action: Action) -> ExecCmd {
+        ExecCmd { t_read: Instant::now(), action }
+    }
+
+    fn withdraw(oid: &str) -> ExecCmd {
+        cmd(Action::Withdraw { order_id: oid.into() })
+    }
+
+    /// Run `cmds` through one PM-US executor and return what it told the engine.
+    async fn run_on(
+        sink: Arc<dyn OrderSink>, rate: f64, cmds: Vec<ExecCmd>,
+    ) -> (Arc<ExecStats>, Vec<serde_json::Value>) {
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        for c in cmds {
+            tx.try_send(c).expect("test queue fits");
+        }
+        drop(tx);
+        let (atx, mut arx) = mpsc::channel::<crate::feed::FeedMsg>(256);
+        let st = stats();
+        run_executor(
+            Venue::PolymarketUs, rate, Some(sink), Arc::default(), rx, st.clone(),
+            Arc::new(Halt::default()), Some(atx), None,
+        )
+        .await;
+        let mut told = Vec::new();
+        while let Ok(m) = arx.try_recv() {
+            told.push(serde_json::from_str(&m.line).unwrap());
+        }
+        (st, told)
+    }
+
+    /// Commands in different markets share the wire up to the limit; two in one
+    /// market never do, whatever they are.
+    #[tokio::test]
+    async fn markets_share_the_wire_and_one_market_never_has_two_commands_on_it() {
+        let sink = Wire::taking(20);
+        let mut cmds = Vec::new();
+        for i in 0..40 {
+            let m = format!("M{}", i % 13);
+            cmds.push(on(&m, cancel(&format!("c{i}"))));
+            cmds.push(on(&m, place(&format!("q{i}"))));
+        }
+        let (st, _) = run_on(sink.clone(), 0.0, cmds).await;
+        sink.clean();
+        assert_eq!(*sink.most.lock().unwrap(), MAX_IN_FLIGHT);
+        assert_eq!(st.sent.load(Ordering::Relaxed), 80, "every command is sent exactly once");
+    }
+
+    /// An amend is a cancel and a place in one market. However busy the venue,
+    /// the new quote reaches it only after the cancel has been answered.
+    #[tokio::test]
+    async fn an_amends_place_waits_for_the_answer_to_its_cancel() {
+        let sink = Wire::taking(20);
+        let cmds = (0..20)
+            .flat_map(|i| {
+                let m = format!("M{i}");
+                [on(&m, cancel(&format!("old{i}"))), on(&m, place(&format!("new{i}")))]
+            })
+            .collect();
+        run_on(sink.clone(), 0.0, cmds).await;
+        sink.clean();
+        let calls = sink.calls();
+        let at = |n: String| calls.iter().position(|c| *c == n).unwrap();
+        for i in 0..20 {
+            assert!(at(format!("old{i}")) < at(format!("new{i}")), "{calls:?}");
+        }
+    }
+
+    /// A hedge waits for neither a slot nor the quotes ahead of it.
+    #[tokio::test]
+    async fn a_hedge_does_not_wait_for_a_slot_on_a_slow_venue() {
+        let sink = Wire::taking(150);
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        for i in 0..MAX_IN_FLIGHT + 4 {
+            tx.try_send(on(&format!("M{i}"), place(&format!("q{i}")))).unwrap();
+        }
+        let run = tokio::spawn(run_executor(
+            Venue::PolymarketUs, 0.0, Some(sink.clone()), Arc::default(), rx, stats(),
+            Arc::new(Halt::default()), None, None,
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(sink.calls().len(), MAX_IN_FLIGHT, "the quotes fill every slot");
+        tx.try_send(on("H", taker_place("h1"))).unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(sink.calls().last().unwrap(), "h1", "{:?}", sink.calls());
+        drop(tx);
+        run.await.unwrap();
+        sink.clean();
+    }
+
+    /// A sweep proves nothing about an order still on the wire, so it waits for
+    /// every command ahead of it, and no cancel or quote passes it.
+    #[tokio::test]
+    async fn nothing_shares_the_wire_with_a_sweep_or_passes_it() {
+        let sink = Wire::taking(20);
+        let mut cmds: Vec<_> =
+            (0..6).map(|i| on(&format!("M{i}"), place(&format!("before{i}")))).collect();
+        cmds.push(cmd(Action::SweepAndVerify));
+        cmds.push(on("N0", place("after0")));
+        cmds.push(on("N1", cancel("after1")));
+        run_on(sink.clone(), 0.0, cmds).await;
+        sink.clean();
+        let calls = sink.calls();
+        let swept = calls.iter().position(|c| c == "sweep").unwrap();
+        assert!(calls[..swept].iter().all(|c| c.starts_with("before")), "{calls:?}");
+        assert_eq!(calls[..swept].len(), 6, "{calls:?}");
+        assert!(calls.iter().rposition(|c| c.starts_with("after")).unwrap() > swept);
+    }
+
+    /// The budget holds with several commands on the wire: no more than a burst
+    /// leaves at once, and the rest at the rate.
+    #[tokio::test]
+    async fn the_rate_holds_when_the_venue_is_slow() {
+        let sink = Wire::taking(100);
+        let cmds = (0..22).map(|i| on(&format!("M{i}"), place(&format!("q{i}")))).collect();
+        let t0 = Instant::now();
+        run_on(sink.clone(), 40.0, cmds).await;
+        // 22 less a burst of 2, at 40 a second. One at a time would take 2.2s.
+        let took = t0.elapsed();
+        assert!(took >= Duration::from_millis(500), "over the budget: {took:?}");
+        assert!(took < Duration::from_millis(1500), "waited on the venue: {took:?}");
+    }
+
+    /// A quote repriced while still queued is never sent, and the engine is told
+    /// its cancel is settled.
+    #[tokio::test]
+    async fn withdrawing_a_queued_quote_drops_it_and_settles_its_cancel() {
+        let sink = Arc::new(Recorder::default());
+        let cmds = vec![place("m1"), place("m2"), withdraw("m1")];
+        let (st, told) = drain_reporting(Venue::PolymarketUs, sink.clone(), cmds).await;
+        assert_eq!(*sink.calls.lock().unwrap(), ["m2"]);
+        assert_eq!(st.withdrawn.load(Ordering::Relaxed), 1);
+        let r = &told[0];
+        assert_eq!((&r["kind"], &r["order_id"], &r["ok"]),
+            (&"cancel_result".into(), &"m1".into(), &true.into()), "{told:?}");
+    }
+
+    /// Once the place has left, only the venue can settle its cancel. A
+    /// withdrawal that claimed to would leave the quote resting with no cancel
+    /// owed for it.
+    #[tokio::test]
+    async fn withdrawing_a_quote_already_sent_says_nothing() {
+        let sink = Arc::new(Recorder::default());
+        let (tx, rx) = mpsc::channel::<ExecCmd>(8);
+        let (atx, mut arx) = mpsc::channel::<crate::feed::FeedMsg>(8);
+        let st = stats();
+        let run = tokio::spawn(run_executor(
+            Venue::PolymarketUs, 0.0, Some(sink.clone()), Arc::default(), rx, st.clone(),
+            Arc::new(Halt::default()), Some(atx), None,
+        ));
+        tx.send(place("m1")).await.unwrap();
+        let ack = arx.recv().await.unwrap().line;
+        assert!(ack.contains("order_ack"), "{ack}");
+        tx.send(withdraw("m1")).await.unwrap();
+        drop(tx);
+        run.await.unwrap();
+        assert!(arx.try_recv().is_err(), "nothing more to tell");
+        assert_eq!(*sink.calls.lock().unwrap(), ["m1"], "and nothing more was sent");
+        assert_eq!(st.withdrawn.load(Ordering::Relaxed), 0);
+    }
+
+    /// A cancel by OUR id would overtake the queued place it names, be told the
+    /// venue has no such order, and let the place go out with nobody owing it a
+    /// cancel. It drops the place instead.
+    #[tokio::test]
+    async fn a_client_id_cancel_drops_the_place_it_would_overtake() {
+        let sink = Arc::new(Recorder::default());
+        let by_ours = cmd(Action::Cancel {
+            req: CancelRequest {
+                by: CancelBy::ClientId("m1".into()),
+                market_slug: Some("KXTEST".into()),
+            },
+            attempt: 0,
+        });
+        let (_, told) =
+            drain_reporting(Venue::Kalshi, sink.clone(), vec![place("m1"), by_ours]).await;
+        assert!(sink.calls.lock().unwrap().is_empty());
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0]["ok"], true);
+    }
+
+    /// A hedge is never withdrawn, whatever id the engine names.
+    #[tokio::test]
+    async fn a_queued_taker_cannot_be_withdrawn() {
+        let sink = Arc::new(Recorder::default());
+        let (st, _) =
+            drain_reporting(Venue::Kalshi, sink.clone(), vec![taker_place("h1"), withdraw("h1")])
+                .await;
+        assert_eq!(*sink.calls.lock().unwrap(), ["h1"]);
+        assert_eq!(st.withdrawn.load(Ordering::Relaxed), 0);
+    }
+
+    /// With several places on the wire the halt waits for all of them, and none
+    /// reaches the venue afterwards.
+    #[tokio::test]
+    async fn a_halt_waits_for_every_place_on_the_wire_and_lets_no_more_out() {
+        let sink = Wire::taking(100);
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        for i in 0..50 {
+            tx.try_send(on(&format!("M{i}"), place(&format!("q{i}")))).unwrap();
+        }
+        let halt = Arc::new(Halt::default());
+        let run = tokio::spawn(run_executor(
+            Venue::PolymarketUs, 0.0, Some(sink.clone()), Arc::default(), rx, stats(),
+            halt.clone(), None, None,
+        ));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        halt.begin();
+        assert_eq!(halt.await_quiescent(Duration::from_secs(5)).await, 0);
+        assert!(sink.now.lock().unwrap().is_empty(), "a place was still on the wire");
+        let sent = sink.calls().len();
+        assert_eq!(sent, MAX_IN_FLIGHT);
+        drop(tx);
+        run.await.unwrap();
+        assert_eq!(sink.calls().len(), sent, "a place went out after the halt");
+        assert_eq!(halt.discarded.load(Ordering::SeqCst), 50 - sent as u64);
     }
 
     fn stats() -> Arc<ExecStats> {
@@ -1734,6 +2196,7 @@ mod tests {
             sent: AtomicU64::new(0),
             failed: AtomicU64::new(0),
             recovered: AtomicU64::new(0),
+            withdrawn: AtomicU64::new(0),
         })
     }
 
@@ -2956,9 +3419,6 @@ mod tests {
     async fn a_pmus_maker_cancel_is_followed_by_a_venue_read_of_its_fills() {
         let sink = Arc::new(Recorder { terminal_filled: Some(7), ..Default::default() });
         let (tx, rx) = mpsc::channel(8);
-        tx.send(place("q1")).await.unwrap();
-        tx.send(cancel("venue-q1")).await.unwrap();
-        drop(tx);
         let (atx, mut arx) = mpsc::channel(16);
         let watch = Arc::new(crate::maker_fills::MakerFills::default());
         let reader = tokio::spawn(crate::maker_fills::run(
@@ -2966,8 +3426,14 @@ mod tests {
             sink.clone() as Arc<dyn OrderSink>,
             atx.clone(),
         ));
-        run_executor(Venue::PolymarketUs, 0.0, Some(sink), Arc::default(), rx, stats(),
-            Arc::new(Halt::default()), Some(atx), Some(watch)).await;
+        let run = tokio::spawn(run_executor(Venue::PolymarketUs, 0.0, Some(sink), Arc::default(),
+            rx, stats(), Arc::new(Halt::default()), Some(atx), Some(watch)));
+        tx.send(place("q1")).await.unwrap();
+        // The engine learns the id it cancels by from this ack.
+        assert!(arx.recv().await.unwrap().line.contains("order_ack"));
+        tx.send(cancel("venue-q1")).await.unwrap();
+        drop(tx);
+        run.await.unwrap();
         let mut kinds = Vec::new();
         let fill = loop {
             let m = tokio::time::timeout(Duration::from_secs(2), arx.recv())
@@ -2985,7 +3451,7 @@ mod tests {
         assert_eq!(fill["order_id"], "venue-q1");
         assert_eq!(fill["cum"], 7);
         assert_eq!(fill["source"], "rest");
-        assert_eq!(kinds, [r#"order_ack "q1""#, "cancel_result null"], "after the cancel's answer");
+        assert_eq!(kinds, ["cancel_result null"], "after the cancel's answer");
     }
 
     #[tokio::test]

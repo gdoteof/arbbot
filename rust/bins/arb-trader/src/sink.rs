@@ -535,11 +535,8 @@ pub enum PriorAttempt {
 ///
 /// WHAT IT COSTS IN TIME, stated at the tail and not the median: one venue
 /// round trip added to a hedge retry, and in the worst case the transport's 15s
-/// timeout followed by a refusal. It is also inline in the executor's serial
-/// loop, so a cancel queued behind it on the SAME venue waits that long — the
-/// loop already blocks this way on every place, cancel and recovery read, so
-/// this lengthens an existing worst case rather than adding a new one, but it
-/// does lengthen it.
+/// timeout followed by a refusal. The executor holds the hedge's MARKET for that
+/// long, so a cancel in the same market waits; every other market goes on.
 pub async fn prior_attempt(
     sink: std::sync::Arc<dyn OrderSink>,
     venue_order_id: String,

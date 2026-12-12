@@ -1385,6 +1385,7 @@ mod hedge_deadline_tests {
                 sent: std::sync::atomic::AtomicU64::new(0),
                 failed: std::sync::atomic::AtomicU64::new(0),
                 recovered: std::sync::atomic::AtomicU64::new(0),
+                withdrawn: std::sync::atomic::AtomicU64::new(0),
             }),
             cfg,
         ));
@@ -1504,6 +1505,7 @@ mod hedge_deadline_tests {
                 sent: std::sync::atomic::AtomicU64::new(0),
                 failed: std::sync::atomic::AtomicU64::new(0),
                 recovered: std::sync::atomic::AtomicU64::new(0),
+                withdrawn: std::sync::atomic::AtomicU64::new(0),
             }),
             cfg,
         ));

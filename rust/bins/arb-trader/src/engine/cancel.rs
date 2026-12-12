@@ -10,6 +10,10 @@
 //! were the same statement a refused cancel left an order resting that nothing
 //! in this process still knew it owed a cancel for.
 //!
+//! A place can also be cancelled before it is sent. So a cancel with no venue id
+//! yet goes to the executor as a WITHDRAWAL, and a place still queued there is
+//! dropped and its cancel retired on the spot.
+//!
 //! `intent_actions` is the other half: the effect commands one intent line
 //! implies, in dispatch order — an amend is a cancel AND a place, cancel first.
 
@@ -59,7 +63,7 @@ pub(super) struct ParkedCancel {
     /// the attempt it answers.
     ///
     /// A dispatch is not evidence of anything: `dispatch` puts the command in a
-    /// 1024-slot channel drained by a strictly serial loop, so it may still be
+    /// 1024-slot channel drained at the venue's rate limit, so it may still be
     /// QUEUED when [`CANCEL_RESULT_GRACE`] expires. That is why the budget is
     /// [`Self::refused`] and not this — bounding on dispatches let two timed-out
     /// commands ahead of a cancel disarm the whole retry in about forty seconds,
@@ -107,7 +111,7 @@ const CANCEL_ACK_GRACE: std::time::Duration = std::time::Duration::from_secs(15)
 /// dequeues, whatever the venue said. This is the backstop for an answer that
 /// never comes at all, and it is measured from the ENQUEUE, which is the only
 /// clock the engine has — the command may still be sitting in the executor's
-/// 1024-slot channel behind a serial drain, so what it measures is queue time
+/// 1024-slot channel behind the rate limit, so what it measures is queue time
 /// plus venue time.
 ///
 /// 60s, not 20: two commands ahead of it that time out at the transport's 15s
@@ -166,9 +170,10 @@ fn cancel_by_client_id(oid: &str, market: &str) -> Action {
     }
 }
 
-/// The venue-addressed cancel for OUR order id `oid`, or `None` when the venue's
-/// id for it is not known yet — in which case the request is PARKED rather than
-/// sent with an id the venue has never heard of.
+/// The venue-addressed cancel for OUR order id `oid`, or, when the venue's id for
+/// it is not known yet, a [`Action::Withdraw`]: the place may still be queued in
+/// the executor, and one that is never sent needs no cancel. If it has already
+/// left, the withdrawal does nothing and the cancel goes out when the ack lands.
 ///
 /// EITHER WAY the cancel is parked, which is the 2026-07-29 change. An
 /// addressable cancel used to return here and be forgotten in the same
@@ -192,16 +197,16 @@ fn resolve_cancel(
     oid_venue: &HashMap<String, String>,
     parked: &mut HashMap<String, ParkedCancel>,
     now: std::time::Instant,
-) -> Option<Action> {
+) -> Action {
     if !armed {
         // Unchanged from before the park existed, deliberately: address it with
         // whatever this run knows. A replay of an armed session's WAL DOES learn
         // venue ids from its `order_ack` lines, and it should keep emitting the
         // same command it emitted then, even though the inert executor drops it.
-        return Some(match oid_venue.get(oid) {
+        return match oid_venue.get(oid) {
             Some(vid) => cancel_by_venue_id(vid, market, 0),
             None => cancel_by_client_id(oid, market),
-        });
+        };
     }
     let p = parked.entry(oid.to_string()).or_insert(ParkedCancel {
         venue,
@@ -216,7 +221,10 @@ fn resolve_cancel(
     // `sent + 1` is the attempt this dispatch WILL be — `mark_sent` performs the
     // increment, and only if the command was really queued.
     let attempt = p.sent + 1;
-    oid_venue.get(oid).map(|vid| cancel_by_venue_id(vid, market, attempt))
+    match oid_venue.get(oid) {
+        Some(vid) => cancel_by_venue_id(vid, market, attempt),
+        None => Action::Withdraw { order_id: oid.to_string() },
+    }
 }
 
 /// The order whose cancel this intent implies, so the caller that DISPATCHES
@@ -368,13 +376,9 @@ pub(super) fn newly_exhausted(parked: &mut HashMap<String, ParkedCancel>) -> Vec
 /// it IS bounded per order ([`ParkedCancel::spent`]).
 /// `Escalate` is capped at ONE per tick, and skipped entirely while killed:
 ///   * a client-id cancel costs `all_orders()`, a paginated read of the FULL
-///     order history, taken inside the venue executor's one-command-at-a-time
-///     `spawn_blocking` — so a burst of them blocks every place and cancel for
-///     that venue, including `resting_order_ids`, which is the only evidence
-///     `cancel_all_and_verify` accepts. Delaying that turns a clean shutdown
-///     into "NOT CLEAN at exit". (It no longer STARVES it: since 2026-07-29
-///     that read is order-path priority and draws from no budget — but the
-///     serialisation this cap exists for is unchanged.)
+///     order history, so a burst of them fills the venue executor's slots
+///     (`exec::MAX_IN_FLIGHT`) and holds up its quotes, its other cancels and
+///     the sweep, which waits for every command on the wire;
 ///   * while killed, `Action::SweepAndVerify` is already queued and is a
 ///     strictly better remedy: it reaches orders we hold no id for at all, and
 ///     it proves the outcome.
@@ -435,7 +439,7 @@ fn cancel_work(
 /// `replaces`, against 850 cancels).
 ///
 /// CANCEL FIRST, and the order is a deliberate choice. Both commands go into one
-/// per-venue executor channel that is drained strictly sequentially, so
+/// per-venue executor, which never has two commands for one market on the wire, so
 /// cancel-then-place leaves a window with NO quote of about one venue round
 /// trip, while place-then-cancel leaves a window with TWO live quotes — both
 /// fillable, one at a price we have already decided is wrong. The first costs a
@@ -482,11 +486,7 @@ pub(super) fn intent_actions(
     match intent {
         Intent::Place(p) => {
             if let Some(roid) = &p.replaces {
-                if let Some(a) =
-                    resolve_cancel(roid, &p.place, p.venue, armed, oid_venue, parked, now)
-                {
-                    out.push(a);
-                }
+                out.push(resolve_cancel(roid, &p.place, p.venue, armed, oid_venue, parked, now));
             }
             // The quoter only ever rests post-only GTC makers, so tif/post_only
             // are fixed here; a taker hedge carries its own.
@@ -516,11 +516,9 @@ pub(super) fn intent_actions(
             });
         }
         Intent::Cancel(c) => {
-            if let Some(a) =
-                resolve_cancel(&c.order_id, &c.cancel, c.venue, armed, oid_venue, parked, now)
-            {
-                out.push(a);
-            }
+            out.push(resolve_cancel(
+                &c.order_id, &c.cancel, c.venue, armed, oid_venue, parked, now,
+            ));
         }
         // Records, not orders: no venue command follows from either.
         Intent::HedgeNeeded(_) | Intent::Skip(_) => {}
@@ -628,6 +626,7 @@ mod cancel_addressing_tests {
                 format!("place {} @{} as {}", p.market, p.price, p.client_order_id)
             }
             Action::Cancel { req, .. } => format!("cancel {:?}", req.by),
+            Action::Withdraw { order_id } => format!("withdraw {order_id}"),
             Action::SweepAndVerify => "sweep".to_string(),
         }
     }
@@ -702,16 +701,17 @@ mod cancel_addressing_tests {
     }
 
     /// No ack yet => the cancel is PARKED, never sent with our id. Sending it
-    /// would be the phantom cancel both venues report as success.
+    /// would be the phantom cancel both venues report as success. What goes to
+    /// the executor is a withdrawal, which reaches no venue.
     #[test]
-    fn a_cancel_with_no_venue_id_yet_is_parked_and_nothing_is_sent() {
+    fn a_cancel_with_no_venue_id_yet_is_parked_and_only_withdrawn() {
         let oid_venue = HashMap::new();
         let mut parked = HashMap::new();
         let line = cancel_of("KXNOBELPEACE-27-STC", "m1", Venue::Kalshi);
 
         let t = t0();
         let acts = intent_actions(&line, true, &oid_venue, &mut parked, t, None);
-        assert!(acts.is_empty(), "nothing may be sent: {:?}", describe_all(&acts));
+        assert_eq!(describe_all(&acts), ["withdraw m1"]);
         let p = parked.get("m1").expect("the cancel must be parked, not dropped");
         assert_eq!(p.venue, Venue::Kalshi);
         assert_eq!(p.market, "KXNOBELPEACE-27-STC");
@@ -945,8 +945,8 @@ mod cancel_addressing_tests {
     /// our own dispatches.
     ///
     /// `mark_sent` stamps when the mpsc accepts the command, not when the venue
-    /// call starts — and that channel is 1024 slots drained by a strictly serial
-    /// loop that awaits each blocking call inline. During a venue incident two
+    /// call starts — and that channel is 1024 slots drained at the venue's rate
+    /// limit, by a loop that a sweep blocks. During a venue incident two
     /// timed-out commands ahead of a cancel are already 30s of queue latency, so
     /// bounding the retry on DISPATCHES disarmed it in about forty seconds on
     /// commands that had not touched the venue — in exactly the conditions it
@@ -1064,7 +1064,7 @@ mod cancel_addressing_tests {
     ///
     /// It has to outlast far more than the transport's 15s timeout, because it
     /// is measured from the ENQUEUE and the command may still be queued behind a
-    /// serial drain — expiring inside that is a duplicate DELETE for nothing.
+    /// backlog — expiring inside that is a duplicate DELETE for nothing.
     #[test]
     fn a_cancel_the_venue_never_answers_is_sent_again_after_the_grace() {
         let mut oid_venue = HashMap::new();
@@ -1155,6 +1155,33 @@ mod cancel_addressing_tests {
             &HashMap::new(),
         );
         assert!(e.parked_cancels.is_empty(), "the VENUE discharged it, and only the venue can");
+    }
+
+    /// A cancel decided while the place is still queued in the executor is
+    /// retired by the executor's answer, which names our id: the venue never had
+    /// one.
+    #[test]
+    fn a_withdrawn_place_retires_its_cancel() {
+        use crate::engine::{test_cfg, test_engine, RunCfg};
+
+        let mut e = test_engine(RunCfg { armed: true, ..test_cfg() });
+        e.intents.push(cancel_of("slug", "m1", Venue::PolymarketUs));
+        e.drain_intents(Option::<&arb_core::scan::Rel>::None);
+        assert!(e.parked_cancels.contains_key("m1"));
+        let dropped = crate::exec::cancel_result(
+            Venue::PolymarketUs,
+            &CancelBy::ClientId("m1".into()),
+            "slug",
+            0,
+            None,
+        );
+        e.on_feed(
+            crate::feed::FeedMsg { line: dropped.to_string(), t_read: std::time::Instant::now() },
+            0,
+            &mut [],
+            &HashMap::new(),
+        );
+        assert!(e.parked_cancels.is_empty());
     }
 
     /// A refusal for an order we owe NOTHING for changes nothing — and cannot
@@ -1332,7 +1359,8 @@ mod cancel_addressing_tests {
         );
         assert_eq!(
             describe_all(&acts),
-            vec!["place KXNOBELPEACE-27-STC @0.13 as m1785257819053"]
+            ["withdraw m1785257819045", "place KXNOBELPEACE-27-STC @0.13 as m1785257819053"],
+            "the withdrawal first: the replacement must not join a queue still holding the original"
         );
         assert!(parked.contains_key("m1785257819045"), "the cancel is owed, not forgotten");
     }
