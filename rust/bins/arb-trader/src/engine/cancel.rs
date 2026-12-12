@@ -1164,10 +1164,13 @@ mod cancel_addressing_tests {
         use crate::engine::{test_cfg, test_engine, RunCfg};
 
         let mut e = test_engine(RunCfg { armed: true, ..test_cfg() });
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        e.exec_txs.insert(Venue::PolymarketUs, tx);
         e.intents.push(cancel_of("slug", "m1", Venue::PolymarketUs));
         e.drain_intents(Option::<&arb_core::scan::Rel>::None);
         let p = &e.parked_cancels["m1"];
         assert_eq!((p.sent, p.outstanding), (0, None), "a withdrawal is not a cancel sent");
+        assert_eq!(describe(&rx.try_recv().unwrap().action), "withdraw m1");
         let dropped = crate::exec::cancel_result(
             Venue::PolymarketUs,
             &CancelBy::ClientId("m1".into()),
