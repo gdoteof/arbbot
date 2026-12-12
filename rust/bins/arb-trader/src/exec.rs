@@ -186,12 +186,13 @@ const MAX_IN_FLIGHT: usize = 8;
 
 /// The token bucket's depth: commands that may leave back to back after a quiet
 /// spell. PM-US refuses an IP past 25 requests a second, and other callers here
-/// share that allowance, so the worst second is the rate plus this.
+/// share that allowance, so this is kept small.
 const BURST: f64 = 2.0;
 
 /// Tokens a taker may borrow past an empty bucket, so a hedge does not wait out
 /// the cancels sent just ahead of it. Cancels and quotes repay them, so the rate
-/// holds over any longer spell.
+/// holds over any longer spell. The worst second is the rate, the burst and this
+/// credit together: 16 commands.
 const TAKER_CREDIT: f64 = 6.0;
 
 /// Wall-clock budget for in-flight PLACES to settle before we verify.
@@ -1097,8 +1098,9 @@ pub fn spawn_executors(
 /// a price the engine has rejected, then the oldest quote.
 ///
 /// No market has two commands on the wire. That keeps an amend's place behind
-/// the cancel queued ahead of it and a hedge chain's retries in order, and it keeps PM-US's lost-place recovery, which matches on market and
-/// size alone, from adopting a second order of ours.
+/// the cancel queued ahead of it and a hedge chain's retries in order. It also
+/// keeps PM-US's lost-place recovery, which matches on market and size alone,
+/// from adopting a second order of ours.
 ///
 /// A sweep is a barrier. Cancels and quotes stay on their own side of it, and it
 /// is sent only once nothing else is on the wire.
@@ -1164,10 +1166,11 @@ struct Executor {
     /// a write. Grows with places made, never pruned: forgetting an id we once
     /// claimed is the direction that adopts the wrong order.
     claimed: std::sync::Mutex<HashSet<String>>,
-    /// Held across a lost-response recovery, so they run one at a time. Kalshi's
+    /// Held across a lost quote's recovery, so those run one at a time. Kalshi's
     /// pages the whole order history with no local limit on it, and a venue that
     /// loses one answer loses several: a 429 on that read leaves an order nobody
-    /// can address.
+    /// can address. A lost taker does not wait for it: its retry goes out when
+    /// the engine stops waiting for an id, and would hedge a second time.
     recovering: tokio::sync::Mutex<()>,
 }
 
@@ -1640,7 +1643,8 @@ impl Executor {
         // proving it, which reaches this order without needing its id, and the
         // read would compete with the only evidence the halt accepts.
         let (Some(p), true) = (&placing, unreadable) else { return };
-        let _one_at_a_time = recovering.lock().await;
+        let _one_at_a_time =
+            if is_taker(p) { None } else { Some(recovering.lock().await) };
         if halt.is_on() {
             return;
         }
@@ -2224,45 +2228,76 @@ mod tests {
         assert_eq!(st.withdrawn.load(Ordering::Relaxed), 0);
     }
 
+    /// A venue that loses every place's answer, and takes 20ms to look for one.
+    #[derive(Default)]
+    struct Lossy {
+        now: AtomicU64,
+        most: AtomicU64,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl OrderSink for Lossy {
+        fn place(&self, _: &PlaceRequest) -> Result<String, VenueError> {
+            std::thread::sleep(Duration::from_millis(20));
+            Err(VenueError::Transport("timed out".into()))
+        }
+        fn cancel(&self, _: &CancelRequest) -> Result<(), VenueError> {
+            Ok(())
+        }
+        fn cancel_all_open(&self) -> Result<(), VenueError> {
+            Ok(())
+        }
+        fn resting_order_ids(&self) -> Result<Vec<String>, VenueError> {
+            Ok(Vec::new())
+        }
+        fn recover_place(
+            &self, r: &PlaceRequest, _: &HashSet<String>,
+        ) -> Result<Option<String>, VenueError> {
+            self.asked.lock().unwrap().push(r.client_order_id.clone());
+            let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(n, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(20));
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            Ok(Some(format!("venue-{}", r.client_order_id)))
+        }
+    }
+
     /// Nothing limits a recovery's reads, so a venue that loses several answers
-    /// at once is asked about them one at a time.
+    /// at once is asked about the quotes one at a time.
     #[tokio::test]
-    async fn lost_places_are_recovered_one_at_a_time() {
-        #[derive(Default)]
-        struct Lossy {
-            now: AtomicU64,
-            most: AtomicU64,
-            asked: AtomicU64,
-        }
-        impl OrderSink for Lossy {
-            fn place(&self, _: &PlaceRequest) -> Result<String, VenueError> {
-                Err(VenueError::Transport("timed out".into()))
-            }
-            fn cancel(&self, _: &CancelRequest) -> Result<(), VenueError> {
-                Ok(())
-            }
-            fn cancel_all_open(&self) -> Result<(), VenueError> {
-                Ok(())
-            }
-            fn resting_order_ids(&self) -> Result<Vec<String>, VenueError> {
-                Ok(Vec::new())
-            }
-            fn recover_place(
-                &self, _: &PlaceRequest, _: &HashSet<String>,
-            ) -> Result<Option<String>, VenueError> {
-                self.asked.fetch_add(1, Ordering::SeqCst);
-                let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
-                self.most.fetch_max(n, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(10));
-                self.now.fetch_sub(1, Ordering::SeqCst);
-                Ok(None)
-            }
-        }
+    async fn lost_quotes_are_recovered_one_at_a_time() {
         let sink = Arc::new(Lossy::default());
         let cmds = (0..12).map(|i| on(&format!("M{i}"), place(&format!("q{i}")))).collect();
         run_on(sink.clone(), 0.0, cmds).await;
-        assert_eq!(sink.asked.load(Ordering::SeqCst), 12, "every lost place is looked for");
+        assert_eq!(sink.asked.lock().unwrap().len(), 12, "every lost quote is looked for");
         assert_eq!(sink.most.load(Ordering::SeqCst), 1);
+    }
+
+    /// ...but a lost hedge does not queue behind them. The engine waits 15s for
+    /// its id and then hedges again.
+    #[tokio::test]
+    async fn a_lost_hedge_is_looked_for_at_once() {
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        let (atx, mut arx) = mpsc::channel::<crate::feed::FeedMsg>(64);
+        let run = tokio::spawn(run_executor(
+            Venue::Kalshi, 0.0, Some(Arc::new(Lossy::default())), Arc::default(), rx, stats(),
+            Arc::new(Halt::default()), Some(atx), None,
+        ));
+        for i in 0..MAX_IN_FLIGHT {
+            tx.send(on(&format!("M{i}"), place(&format!("q{i}")))).await.unwrap();
+        }
+        // The quotes are on the wire, so their recoveries are asked for first.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        tx.send(on("H", taker_place("h1"))).await.unwrap();
+        drop(tx);
+        run.await.unwrap();
+        let mut acks = Vec::new();
+        while let Ok(m) = arx.try_recv() {
+            let m: serde_json::Value = serde_json::from_str(&m.line).unwrap();
+            acks.push(m["order_id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(acks.len(), MAX_IN_FLIGHT + 1);
+        assert!(acks[..MAX_IN_FLIGHT / 2].contains(&"h1".to_string()), "{acks:?}");
     }
 
     /// A dry run addresses every cancel by OUR id. It must still count both
