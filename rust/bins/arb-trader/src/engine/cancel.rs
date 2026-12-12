@@ -99,9 +99,7 @@ impl ParkedCancel {
 ///
 /// The place's HTTP timeout is 15s (`main.rs`), so past that the ack has either
 /// arrived or never will. Escalating early costs one background order-list read;
-/// escalating late leaves a stale quote resting and fillable. The one thing that
-/// can escalate early is an executor backlogged behind its token bucket for
-/// longer than that, which is its own alarm (`exec_dropped`, `chan_high_water`).
+/// escalating late leaves a stale quote resting and fillable.
 const CANCEL_ACK_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How long a DISPATCHED cancel waits for an answer before the engine stops
@@ -114,8 +112,8 @@ const CANCEL_ACK_GRACE: std::time::Duration = std::time::Duration::from_secs(15)
 /// 1024-slot channel behind the rate limit, so what it measures is queue time
 /// plus venue time.
 ///
-/// 60s, not 20: two commands ahead of it that time out at the transport's 15s
-/// are 30s of queue latency by themselves, and expiring inside that is a
+/// 60s, not 20: two commands ahead of it in its own market that time out at the
+/// transport's 15s are 30s of queue latency by themselves, and expiring inside that is a
 /// duplicate DELETE for nothing. It no longer disarms the retry either —
 /// [`ParkedCancel::refused`] is the budget — so a longer grace costs only how
 /// fast a genuinely wedged executor is noticed.
@@ -440,8 +438,9 @@ fn cancel_work(
 ///
 /// CANCEL FIRST, and the order is a deliberate choice. Both commands go into one
 /// per-venue executor, which never has two commands for one market on the wire, so
-/// cancel-then-place leaves a window with NO quote of about one venue round
-/// trip, while place-then-cancel leaves a window with TWO live quotes — both
+/// cancel-then-place leaves a window with NO quote: a venue round trip, plus the
+/// cancels queued ahead of the place when there is a backlog. Place-then-cancel
+/// leaves a window with TWO live quotes — both
 /// fillable, one at a price we have already decided is wrong. The first costs a
 /// missed fill; the second is exactly the adverse selection the reprice exists
 /// to avoid. Python cancelled first for the same reason
@@ -947,7 +946,7 @@ mod cancel_addressing_tests {
     /// `mark_sent` stamps when the mpsc accepts the command, not when the venue
     /// call starts — and that channel is 1024 slots drained at the venue's rate
     /// limit, by a loop that a sweep blocks. During a venue incident two
-    /// timed-out commands ahead of a cancel are already 30s of queue latency, so
+    /// timed-out commands in a cancel's own market are already 30s of latency, so
     /// bounding the retry on DISPATCHES disarmed it in about forty seconds on
     /// commands that had not touched the venue — in exactly the conditions it
     /// exists for. `MAX_CANCEL_SENDS` still bounds the duplicates.
@@ -1083,7 +1082,7 @@ mod cancel_addressing_tests {
             CANCEL_RESULT_GRACE >= std::time::Duration::from_secs(45),
             "the grace must outlast the transport timeout SEVERAL times over: it is \
              measured from the enqueue, and two timed-out commands ahead of this one \
-             are 30s of queue latency by themselves"
+             in its market are 30s of queue latency by themselves"
         );
         assert_eq!(
             cancel_work(&parked, &oid_venue, t + CANCEL_RESULT_GRACE * 2, false).len(),
@@ -1167,7 +1166,8 @@ mod cancel_addressing_tests {
         let mut e = test_engine(RunCfg { armed: true, ..test_cfg() });
         e.intents.push(cancel_of("slug", "m1", Venue::PolymarketUs));
         e.drain_intents(Option::<&arb_core::scan::Rel>::None);
-        assert!(e.parked_cancels.contains_key("m1"));
+        let p = &e.parked_cancels["m1"];
+        assert_eq!((p.sent, p.outstanding), (0, None), "a withdrawal is not a cancel sent");
         let dropped = crate::exec::cancel_result(
             Venue::PolymarketUs,
             &CancelBy::ClientId("m1".into()),

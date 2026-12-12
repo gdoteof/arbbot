@@ -189,6 +189,11 @@ const MAX_IN_FLIGHT: usize = 8;
 /// share that allowance, so the worst second is the rate plus this.
 const BURST: f64 = 2.0;
 
+/// Tokens a taker may borrow past an empty bucket, so a hedge does not wait out
+/// the cancels sent just ahead of it. Cancels and quotes repay them, so the rate
+/// holds over any longer spell.
+const TAKER_CREDIT: f64 = 6.0;
+
 /// Wall-clock budget for in-flight PLACES to settle before we verify.
 ///
 /// Strictly LONGER than `HttpTransport`'s own 15s timeout, on purpose. A place
@@ -1091,16 +1096,15 @@ pub fn spawn_executors(
 /// maintains the book. Then the oldest cancel, because it takes down a quote at
 /// a price the engine has rejected, then the oldest quote.
 ///
-/// `busy` holds the market of every command on the wire, and no market has two.
-/// That keeps an amend's place behind its cancel and a hedge chain's retries in
-/// order, and it keeps PM-US's lost-place recovery, which matches on market and
+/// No market has two commands on the wire. That keeps an amend's place behind
+/// the cancel queued ahead of it and a hedge chain's retries in order, and it keeps PM-US's lost-place recovery, which matches on market and
 /// size alone, from adopting a second order of ours.
 ///
 /// A sweep is a barrier. Cancels and quotes stay on their own side of it, and it
 /// is sent only once nothing else is on the wire.
-fn next_ready(waiting: &VecDeque<ExecCmd>, busy: &HashMap<tokio::task::Id, String>) -> Option<usize> {
-    let free = |m: &str| !busy.values().any(|b| b == m);
-    let room = busy.len() < MAX_IN_FLIGHT;
+fn next_ready(waiting: &VecDeque<ExecCmd>, wire: &HashMap<tokio::task::Id, OnWire>) -> Option<usize> {
+    let free = |m: &str| !wire.values().any(|w| w.market == m);
+    let room = wire.values().filter(|w| !w.taker).count() < MAX_IN_FLIGHT;
     let (mut sweep, mut cancel, mut quote) = (None, None, None);
     let (mut swept, mut ahead) = (false, false);
     for (i, c) in waiting.iter().enumerate() {
@@ -1113,7 +1117,7 @@ fn next_ready(waiting: &VecDeque<ExecCmd>, busy: &HashMap<tokio::task::Id, Strin
             _ if swept => {}
             Action::SweepAndVerify => {
                 swept = true;
-                if !ahead && busy.is_empty() {
+                if !ahead && wire.is_empty() {
                     sweep = Some(i);
                 }
             }
@@ -1136,6 +1140,12 @@ fn next_ready(waiting: &VecDeque<ExecCmd>, busy: &HashMap<tokio::task::Id, Strin
     sweep.or(cancel).or(quote)
 }
 
+/// A command at the venue, as [`next_ready`] needs to know it.
+struct OnWire {
+    market: String,
+    taker: bool,
+}
+
 /// One venue's order path: what every command on it needs, shared by the tasks
 /// that have one on the wire.
 struct Executor {
@@ -1154,6 +1164,11 @@ struct Executor {
     /// a write. Grows with places made, never pruned: forgetting an id we once
     /// claimed is the direction that adopts the wrong order.
     claimed: std::sync::Mutex<HashSet<String>>,
+    /// Held across a lost-response recovery, so they run one at a time. Kalshi's
+    /// pages the whole order history with no local limit on it, and a venue that
+    /// loses one answer loses several: a 429 on that read leaves an order nobody
+    /// can address.
+    recovering: tokio::sync::Mutex<()>,
 }
 
 /// One venue's executor loop. A free function rather than an inline closure so
@@ -1174,14 +1189,15 @@ async fn run_executor(
     let ex = Arc::new(Executor {
         venue, sink, peers, st, halt, acks, watch,
         claimed: Default::default(),
+        recovering: Default::default(),
     });
     let mut tokens = BURST;
     let mut last = Instant::now();
     let mut waiting: VecDeque<ExecCmd> = VecDeque::new();
     let mut running = tokio::task::JoinSet::new();
-    // The market of each task in `running`. Keyed by task, so one that panics
+    // What each task in `running` is doing. Keyed by task, so one that panics
     // still frees its market.
-    let mut busy: HashMap<tokio::task::Id, String> = HashMap::new();
+    let mut wire: HashMap<tokio::task::Id, OnWire> = HashMap::new();
     let mut open = true;
     loop {
         while open && waiting.len() < EXEC_QUEUE {
@@ -1192,7 +1208,7 @@ async fn run_executor(
             }
         }
         while let Some(done) = running.try_join_next_with_id() {
-            finished(venue, &mut busy, done);
+            finished(venue, &mut wire, done);
         }
         // THE QUIESCENCE GATE. Checked before the token bucket, so a thousand
         // queued places are dropped instantly instead of trickling out at the
@@ -1201,14 +1217,16 @@ async fn run_executor(
             ex.discard_places(&mut waiting).await;
         }
         let mut pause = None;
-        if let Some(i) = next_ready(&waiting, &busy) {
+        if let Some(i) = next_ready(&waiting, &wire) {
+            let taker = matches!(&waiting[i].action, Action::Place { req, .. } if is_taker(req));
             if rate_per_s > 0.0 {
                 // token bucket: this venue's API budget, owned here
                 let now = Instant::now();
                 tokens = (tokens + now.duration_since(last).as_secs_f64() * rate_per_s).min(BURST);
                 last = now;
-                if tokens < 1.0 {
-                    pause = Some(Duration::from_secs_f64((1.0 - tokens) / rate_per_s));
+                let need = if taker { 1.0 - TAKER_CREDIT } else { 1.0 };
+                if tokens < need {
+                    pause = Some(Duration::from_secs_f64((need - tokens) / rate_per_s));
                 } else {
                     tokens -= 1.0;
                 }
@@ -1228,7 +1246,7 @@ async fn run_executor(
                 };
                 if ex.sink.is_some() {
                     let id = running.spawn(ex.clone().send(cmd)).id();
-                    busy.insert(id, market);
+                    wire.insert(id, OnWire { market, taker });
                 }
                 continue;
             }
@@ -1241,7 +1259,7 @@ async fn run_executor(
                 Some(cmd) => ex.admit(cmd, &mut waiting).await,
                 None => open = false,
             },
-            Some(done) = running.join_next_with_id() => finished(venue, &mut busy, done),
+            Some(done) = running.join_next_with_id() => finished(venue, &mut wire, done),
             _ = tokio::time::sleep(pause.unwrap_or_default()), if pause.is_some() => {}
         }
     }
@@ -1250,7 +1268,7 @@ async fn run_executor(
 /// Free the market a finished task held.
 fn finished(
     venue: Venue,
-    busy: &mut HashMap<tokio::task::Id, String>,
+    wire: &mut HashMap<tokio::task::Id, OnWire>,
     done: Result<(tokio::task::Id, ()), tokio::task::JoinError>,
 ) {
     let id = match done {
@@ -1260,7 +1278,7 @@ fn finished(
             e.id()
         }
     };
-    busy.remove(&id);
+    wire.remove(&id);
 }
 
 impl Executor {
@@ -1268,11 +1286,13 @@ impl Executor {
     /// a maker place still queued here, drop the place and say it is cancelled.
     ///
     /// A cancel by OUR id does the same, and has to: cancels overtake quotes, so
-    /// it would reach the venue ahead of the very place it names.
+    /// it would reach the venue ahead of the very place it names. Not in a dry
+    /// run, which reaches no venue and only counts what it was sent.
     async fn admit(&self, cmd: ExecCmd, waiting: &mut VecDeque<ExecCmd>) {
         let oid = match &cmd.action {
             Action::Withdraw { order_id } => order_id,
-            Action::Cancel { req: CancelRequest { by: CancelBy::ClientId(c), .. }, .. } => c,
+            Action::Cancel { req: CancelRequest { by: CancelBy::ClientId(c), .. }, .. }
+                if self.sink.is_some() => c,
             _ => return waiting.push_back(cmd),
         };
         let queued = waiting.iter().enumerate().find_map(|(i, c)| match &c.action {
@@ -1337,7 +1357,7 @@ impl Executor {
 
     /// Carry one command to the venue, and the venue's answer to the engine.
     async fn send(self: Arc<Self>, cmd: ExecCmd) {
-        let Executor { venue, sink, peers, st, halt, acks, watch, claimed } = &*self;
+        let Executor { venue, sink, peers, st, halt, acks, watch, claimed, recovering } = &*self;
         let venue = *venue;
         let Some(sink) = sink.clone() else {
             // dry-run: counted, dropped. A SWEEP still answers. A venue this
@@ -1619,7 +1639,11 @@ impl Executor {
         // down while killed: the sweep is already cancelling EVERYTHING and
         // proving it, which reaches this order without needing its id, and the
         // read would compete with the only evidence the halt accepts.
-        let (Some(p), true, false) = (&placing, unreadable, halt.is_on()) else { return };
+        let (Some(p), true) = (&placing, unreadable) else { return };
+        let _one_at_a_time = recovering.lock().await;
+        if halt.is_on() {
+            return;
+        }
         let (req, mine, recovery_sink) = (p.clone(), claimed.lock().unwrap_or_else(|e| e.into_inner()).clone(), sink2.clone());
         match tokio::task::spawn_blocking(move || recovery_sink.recover_place(&req, &mine)).await {
             Ok(Ok(Some(vid))) => {
@@ -2078,6 +2102,45 @@ mod tests {
         assert!(calls.iter().rposition(|c| c.starts_with("after")).unwrap() > swept);
     }
 
+    /// What reaches a venue that answers in 400ms within the first 100ms.
+    async fn first_100ms(rate: f64, cmds: Vec<ExecCmd>) -> Vec<String> {
+        let sink = Wire::taking(400);
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        for c in cmds {
+            tx.try_send(c).unwrap();
+        }
+        let run = tokio::spawn(run_executor(
+            Venue::PolymarketUs, rate, Some(sink.clone()), Arc::default(), rx, stats(),
+            Arc::new(Halt::default()), None, None,
+        ));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        run.abort();
+        sink.calls()
+    }
+
+    /// A hedge behind cancels that emptied the bucket leaves with them, up to
+    /// the credit. At this rate nothing is earned while the test looks.
+    #[tokio::test]
+    async fn a_hedge_borrows_the_token_the_cancels_ahead_of_it_spent() {
+        let hedges = |n: usize| (0..n).map(|i| on(&format!("H{i}"), taker_place(&format!("h{i}"))));
+        let most = (BURST + TAKER_CREDIT) as usize;
+        let calls = first_100ms(0.1, hedges(most + 3).collect()).await;
+        assert_eq!(calls.len(), most, "the credit is bounded: {calls:?}");
+        let calls =
+            first_100ms(0.1, (0..9).map(|i| on(&format!("M{i}"), cancel("c"))).collect()).await;
+        assert_eq!(calls.len(), BURST as usize, "only takers borrow: {calls:?}");
+    }
+
+    /// Hedges on a slow venue leave the cancels their slots.
+    #[tokio::test]
+    async fn hedges_do_not_use_up_the_slots() {
+        let cmds = (0..MAX_IN_FLIGHT)
+            .map(|i| on(&format!("H{i}"), taker_place(&format!("h{i}"))))
+            .chain([on("Q", cancel("c"))])
+            .collect();
+        assert_eq!(first_100ms(0.0, cmds).await.last().unwrap(), "c");
+    }
+
     /// The budget holds with several commands on the wire: no more than a burst
     /// leaves at once, and the rest at the rate.
     #[tokio::test]
@@ -2159,6 +2222,93 @@ mod tests {
                 .await;
         assert_eq!(*sink.calls.lock().unwrap(), ["h1"]);
         assert_eq!(st.withdrawn.load(Ordering::Relaxed), 0);
+    }
+
+    /// Nothing limits a recovery's reads, so a venue that loses several answers
+    /// at once is asked about them one at a time.
+    #[tokio::test]
+    async fn lost_places_are_recovered_one_at_a_time() {
+        #[derive(Default)]
+        struct Lossy {
+            now: AtomicU64,
+            most: AtomicU64,
+            asked: AtomicU64,
+        }
+        impl OrderSink for Lossy {
+            fn place(&self, _: &PlaceRequest) -> Result<String, VenueError> {
+                Err(VenueError::Transport("timed out".into()))
+            }
+            fn cancel(&self, _: &CancelRequest) -> Result<(), VenueError> {
+                Ok(())
+            }
+            fn cancel_all_open(&self) -> Result<(), VenueError> {
+                Ok(())
+            }
+            fn resting_order_ids(&self) -> Result<Vec<String>, VenueError> {
+                Ok(Vec::new())
+            }
+            fn recover_place(
+                &self, _: &PlaceRequest, _: &HashSet<String>,
+            ) -> Result<Option<String>, VenueError> {
+                self.asked.fetch_add(1, Ordering::SeqCst);
+                let n = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+                self.most.fetch_max(n, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(10));
+                self.now.fetch_sub(1, Ordering::SeqCst);
+                Ok(None)
+            }
+        }
+        let sink = Arc::new(Lossy::default());
+        let cmds = (0..12).map(|i| on(&format!("M{i}"), place(&format!("q{i}")))).collect();
+        run_on(sink.clone(), 0.0, cmds).await;
+        assert_eq!(sink.asked.load(Ordering::SeqCst), 12, "every lost place is looked for");
+        assert_eq!(sink.most.load(Ordering::SeqCst), 1);
+    }
+
+    /// A dry run addresses every cancel by OUR id. It must still count both
+    /// commands, whichever is taken off the queue first.
+    #[tokio::test]
+    async fn a_dry_run_counts_a_place_and_its_cancel() {
+        let (tx, rx) = mpsc::channel::<ExecCmd>(8);
+        tx.try_send(place("m1")).unwrap();
+        tx.try_send(cmd(Action::Cancel {
+            req: CancelRequest {
+                by: CancelBy::ClientId("m1".into()),
+                market_slug: Some("KXTEST".into()),
+            },
+            attempt: 0,
+        }))
+        .unwrap();
+        drop(tx);
+        let st = stats();
+        run_executor(
+            Venue::Kalshi, 0.0, None, Arc::default(), rx, st.clone(), Arc::new(Halt::default()),
+            None, None,
+        )
+        .await;
+        let n = |c: &AtomicU64| c.load(Ordering::Relaxed);
+        assert_eq!((n(&st.placed), n(&st.cancelled), n(&st.withdrawn)), (1, 1, 0));
+    }
+
+    /// A halt discards the whole queue at once, not at the rate limit: the exit
+    /// code has to count a hedge that was thrown away.
+    #[tokio::test]
+    async fn a_halt_empties_the_queue_without_waiting_for_the_rate_limit() {
+        let sink = Arc::new(Recorder::default());
+        let halt = Arc::new(Halt::default());
+        halt.begin();
+        let (tx, rx) = mpsc::channel::<ExecCmd>(EXEC_QUEUE);
+        for i in 0..40 {
+            tx.try_send(on(&format!("M{i}"), taker_place(&format!("h{i}")))).unwrap();
+        }
+        let run = tokio::spawn(run_executor(
+            Venue::Kalshi, 1.0, Some(sink.clone()), Arc::default(), rx, stats(), halt.clone(),
+            None, None,
+        ));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(halt.discarded_takers.load(Ordering::SeqCst), 40);
+        assert!(sink.calls.lock().unwrap().is_empty());
+        run.abort();
     }
 
     /// With several places on the wire the halt waits for all of them, and none
