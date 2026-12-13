@@ -836,3 +836,28 @@
   from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
   why: general election 2028-11-07
   entries: true
+
+- family: nba-27-allstar
+  from: 2026-12-13T00:00:00Z   # 2026-12-12 19:00 ET
+  why: trades on Kalshi exchange index 3, where this account holds no cash, so no hedge can fill
+  entries: true
+
+- family: nba-27-cpoy
+  from: 2026-12-13T00:00:00Z   # 2026-12-12 19:00 ET
+  why: trades on Kalshi exchange index 3, where this account holds no cash, so no hedge can fill
+  entries: true
+
+- family: nba-27-alldef1
+  from: 2026-12-13T00:00:00Z   # 2026-12-12 19:00 ET
+  why: trades on Kalshi exchange index 3, where this account holds no cash, so no hedge can fill
+  entries: true
+
+- family: nba-27-allnba1
+  from: 2026-12-13T00:00:00Z   # 2026-12-12 19:00 ET
+  why: trades on Kalshi exchange index 3, where this account holds no cash, so no hedge can fill
+  entries: true
+
+- family: naismith-27
+  from: 2026-12-13T00:00:00Z   # 2026-12-12 19:00 ET
+  why: trades on Kalshi exchange index 3, where this account holds no cash, so no hedge can fill
+  entries: true
