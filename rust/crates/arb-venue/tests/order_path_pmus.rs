@@ -181,6 +181,59 @@ fn cancel_carries_the_market_slug_in_the_body() {
     assert_eq!(s.body.as_ref().unwrap()["marketSlug"], SLUG);
 }
 
+fn by_id(id: &str, slug: &str) -> CancelRequest {
+    CancelRequest { by: CancelBy::VenueId(id.into()), market_slug: Some(slug.into()) }
+}
+
+/// Several cancels, one request, each entry naming its own market.
+#[test]
+fn a_batch_cancel_is_one_request() {
+    let g = gw(vec![(200, r#"{"canceledOrderIds":["pm-1","pm-2"]}"#)]);
+    g.cancel_many(&[by_id("pm-1", "slug-a"), by_id("pm-2", "slug-b")]).unwrap();
+    let sent = g.transport.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].method.as_str(), sent[0].path.as_str()), ("POST", "/v1/orders/batched/cancel"));
+    assert_eq!(
+        sent[0].body.as_ref().unwrap(),
+        &serde_json::json!({"orders": [
+            {"orderId": "pm-1", "marketSlug": "slug-a"},
+            {"orderId": "pm-2", "marketSlug": "slug-b"},
+        ]})
+    );
+    assert_eq!(g.max_cancel_batch(), 20);
+}
+
+/// Anything short of "took every one of them" is an error, so all are retried.
+#[test]
+fn a_batch_cancel_that_is_not_taken_whole_is_an_error() {
+    for (status, body) in [
+        (400, r#"{"message":"invalid batched cancel request"}"#),
+        (429, "error code: 1015"),
+        (200, r#"{"canceledOrderIds":["pm-1"]}"#),
+        (200, "{}"),
+        (200, ""),
+    ] {
+        let g = gw(vec![(status, body)]);
+        assert!(
+            g.cancel_many(&[by_id("pm-1", "slug-a"), by_id("pm-2", "slug-b")]).is_err(),
+            "{status} {body}"
+        );
+    }
+}
+
+/// One cancel PM-US could not resolve keeps the whole batch off the wire.
+#[test]
+fn a_batch_cancel_refuses_our_own_ids_and_missing_slugs_locally() {
+    for bad in [
+        CancelRequest { by: CancelBy::ClientId("m1".into()), market_slug: Some("slug-b".into()) },
+        CancelRequest { by: CancelBy::VenueId("pm-2".into()), market_slug: None },
+    ] {
+        let g = gw(vec![]);
+        assert!(g.cancel_many(&[by_id("pm-1", "slug-a"), bad]).is_err());
+        assert!(g.transport.sent().is_empty());
+    }
+}
+
 /// A cancel without the slug must fail LOCALLY. We deliberately do not
 /// self-resolve it from open_orders — doing that on every reprice hammered the
 /// API into 429s.

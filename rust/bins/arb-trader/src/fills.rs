@@ -133,6 +133,15 @@ pub fn pmus_order_stream_stale() -> bool {
     stream_stale_at(PMUS_STREAM_NEWEST_MS.load(Ordering::Relaxed), wall_ms())
 }
 
+/// `cumQuantity` arrives as a number or a string depending on the frame, and can
+/// be fractional; whole contracts only, as `resp::PmOrder` reads it.
+fn whole_contracts(q: &Value) -> Option<i64> {
+    q.as_f64()
+        .or_else(|| q.as_str().and_then(|s| s.trim().parse().ok()))
+        .filter(|q: &f64| q.is_finite())
+        .map(|q| q.trunc() as i64)
+}
+
 /// Translate one PM-US private frame into a `fill` line, or `None` if it is not
 /// a fill we can act on.
 ///
@@ -147,13 +156,7 @@ pub fn pmus_fill_line(raw: &str) -> Option<String> {
     }
     let order = ex.get("order")?;
     let oid = order.get("id").and_then(|x| x.as_str())?;
-    // cumQuantity arrives as a number or a string depending on the frame, and
-    // can be fractional; whole contracts only, as `resp::PmOrder` reads it.
-    let cum = order
-        .get("cumQuantity")
-        .and_then(|q| q.as_f64().or_else(|| q.as_str().and_then(|s| s.trim().parse().ok())))
-        .filter(|q: &f64| q.is_finite())
-        .map_or(0, |q| q.trunc() as i64);
+    let cum = order.get("cumQuantity").and_then(whole_contracts).unwrap_or(0);
     if oid.is_empty() || cum < 1 {
         return None;
     }
@@ -172,6 +175,134 @@ pub fn pmus_fill_line(raw: &str) -> Option<String> {
         })
         .to_string(),
     )
+}
+
+/// Tell the watch what a frame says an order has filled, and settle the order
+/// if the frame is the CANCELED execution that ends it. A frame without a
+/// readable count says nothing.
+fn note_count(raw: &str, makers: &crate::maker_fills::MakerFills) -> Option<crate::maker_fills::Found> {
+    let msg: Value = serde_json::from_str(raw).ok()?;
+    let ex = msg.get("orderSubscriptionUpdate")?.get("execution")?;
+    let order = ex.get("order")?;
+    let id = order.get("id")?.as_str()?;
+    let cum = whole_contracts(order.get("cumQuantity")?)?;
+    if ex.get("type")?.as_str()? == "EXECUTION_TYPE_CANCELED" {
+        return makers.on_cancel_frame(id, cum);
+    }
+    makers.on_fill_frame(id, cum);
+    None
+}
+
+/// How often a fill stream is pinged, and how long a ping may go unanswered, with
+/// nothing else heard either, before the stream is reconnected.
+///
+/// A quiet account still answers pings. A socket whose other end is gone does
+/// not, and a read on it waits for ever: the ORDER stream opened 2026-11-30
+/// 19:50 delivered nothing for the 11 days until the process restarted.
+const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
+const SILENT_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Reads a fill stream's text frames and keeps proof that its far end is there.
+struct Alive {
+    ping: tokio::time::Interval,
+    silent_after: std::time::Duration,
+    /// When the oldest unanswered ping left. Time since the last frame would
+    /// also count time this task spent not reading.
+    asked: Option<Instant>,
+}
+
+impl Alive {
+    fn new(ping_every: std::time::Duration, silent_after: std::time::Duration) -> Self {
+        Alive { ping: tokio::time::interval(ping_every), silent_after, asked: None }
+    }
+
+    /// The next text frame. `Err` when the stream ended, failed or went silent.
+    async fn next_text<S>(
+        &mut self,
+        ws: &mut tokio_tungstenite::WebSocketStream<S>,
+    ) -> Result<String, String>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        use tokio_tungstenite::tungstenite::Message;
+        loop {
+            tokio::select! {
+                // What has already arrived counts before the silence does.
+                biased;
+                frame = ws.next() => {
+                    let frame = frame.ok_or("stream ended")?.map_err(|e| format!("read: {e}"))?;
+                    self.asked = None;
+                    if let Message::Text(raw) = frame {
+                        return Ok(raw);
+                    }
+                }
+                _ = self.ping.tick() => {
+                    let silent = self.asked.get_or_insert_with(Instant::now).elapsed();
+                    if silent > self.silent_after {
+                        return Err(format!("no answer to a ping in {:.0}s", silent.as_secs_f64()));
+                    }
+                    ws.send(Message::Ping(Vec::new())).await.map_err(|e| format!("ping: {e}"))?;
+                }
+            }
+        }
+    }
+}
+
+/// Read one ORDER-stream session until it ends. `Ok` only when the engine is
+/// gone.
+async fn read_orders<S>(
+    mut ws: tokio_tungstenite::WebSocketStream<S>,
+    tx: &Sender<FeedMsg>,
+    makers: &crate::maker_fills::MakerFills,
+    mut alive: Alive,
+) -> Result<(), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // The subscribe is fire-and-forget, so "connected" proves only the
+    // handshake. Echo the first frame (the venue's answer to the subscribe) and
+    // any error frame, and count frames per connection: a drop "after 0
+    // frame(s)" is a feed that never delivered, which otherwise looks exactly
+    // like a quiet book.
+    let mut frames: u64 = 0;
+    let mut lagging = false;
+    makers.relist();
+    loop {
+        let raw = alive
+            .next_text(&mut ws)
+            .await
+            .map_err(|e| format!("{e} after {frames} frame(s)"))?;
+        frames += 1;
+        // Said on each change, so the journal dates every episode.
+        if let Some(lag) = note_pmus_frame(&raw, wall_ms()) {
+            let now_lagging = lag > PMUS_STREAM_STALE_MS;
+            if now_lagging != lagging {
+                eprintln!(
+                    "[fills] polymarket_us ORDER stream {} — frame {frames} is {:.1}s \
+                     behind the venue",
+                    if now_lagging { "is LAGGING; resting PM-US fills now come from REST" } else { "caught up" },
+                    lag as f64 / 1000.0
+                );
+                lagging = now_lagging;
+            }
+        }
+        let fill = pmus_fill_line(&raw);
+        if frames == 1 || (fill.is_none() && raw.to_ascii_lowercase().contains("error")) {
+            eprintln!(
+                "[fills] polymarket_us frame {frames}: {}",
+                raw.chars().take(300).collect::<String>()
+            );
+        }
+        if let Some(line) = fill {
+            eprintln!("[fills] {line}");
+            if tx.send(FeedMsg { line, t_read: Instant::now() }).await.is_err() {
+                return Ok(()); // engine gone
+            }
+        }
+        if let Some(found) = note_count(&raw, makers) {
+            crate::maker_fills::report(tx, found).await;
+        }
+    }
 }
 
 /// Connect, subscribe to the ORDER channel, and forward fills forever.
@@ -196,8 +327,9 @@ pub async fn pmus_fill_feed(key_id: String, secret_b64: String, tx: Sender<FeedM
                     v.parse().map_err(|_| format!("bad header {k}"))?,
                 );
             }
-            let (mut ws, _) = tokio_tungstenite::connect_async(req)
+            let (mut ws, _) = tokio::time::timeout(SILENT_AFTER, tokio_tungstenite::connect_async(req))
                 .await
+                .map_err(|_| "connect: no answer".to_string())?
                 .map_err(|e| format!("connect: {e}"))?;
             ws.send(Message::Text(
                 serde_json::json!({"subscribe": {
@@ -209,46 +341,8 @@ pub async fn pmus_fill_feed(key_id: String, secret_b64: String, tx: Sender<FeedM
             .map_err(|e| format!("subscribe: {e}"))?;
             eprintln!("[fills] polymarket_us private WS connected");
 
-            // The subscribe is fire-and-forget, so "connected" above proves
-            // only the handshake. Echo the first frame (the venue's answer to
-            // the subscribe) and any error frame, and count frames per
-            // connection: a drop "after 0 frame(s)" is a feed that never
-            // delivered, which otherwise looks exactly like a quiet book.
-            let mut frames: u64 = 0;
-            let mut lagging = false;
-            while let Some(frame) = ws.next().await {
-                let msg = frame.map_err(|e| format!("read after {frames} frame(s): {e}"))?;
-                let Message::Text(raw) = msg else { continue };
-                frames += 1;
-                let lag = note_pmus_frame(&raw, wall_ms());
-                // Said on each change, so the journal dates every episode.
-                if let Some(lag) = lag {
-                    let now_lagging = lag > PMUS_STREAM_STALE_MS;
-                    if now_lagging != lagging {
-                        eprintln!(
-                            "[fills] polymarket_us ORDER stream {} — frame {frames} is {:.1}s \
-                             behind the venue",
-                            if now_lagging { "is LAGGING; resting PM-US fills now come from REST" } else { "caught up" },
-                            lag as f64 / 1000.0
-                        );
-                        lagging = now_lagging;
-                    }
-                }
-                let fill = pmus_fill_line(&raw);
-                if frames == 1 || (fill.is_none() && raw.to_ascii_lowercase().contains("error")) {
-                    eprintln!(
-                        "[fills] polymarket_us frame {frames}: {}",
-                        raw.chars().take(300).collect::<String>()
-                    );
-                }
-                if let Some(line) = fill {
-                    eprintln!("[fills] {line}");
-                    if tx.send(FeedMsg { line, t_read: Instant::now() }).await.is_err() {
-                        return Ok::<(), String>(()); // engine gone
-                    }
-                }
-            }
-            Err(format!("stream ended after {frames} frame(s)"))
+            let alive = Alive::new(PING_EVERY, SILENT_AFTER);
+            read_orders(ws, &tx, crate::maker_fills::shared(), alive).await
         };
 
         match attempt.await {
@@ -320,6 +414,130 @@ mod tests {
             (serde_json::from_str(&n).unwrap(), serde_json::from_str(&s).unwrap());
         assert_eq!(nv["cum"], 2);
         assert_eq!(sv["cum"], 2);
+    }
+
+    /// A websocket session between two ends of this process.
+    async fn socket_pair() -> (
+        tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+        tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    ) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", l.local_addr().unwrap());
+        let near = tokio::net::TcpStream::connect(l.local_addr().unwrap()).await.unwrap();
+        let far = async { tokio_tungstenite::accept_async(l.accept().await.unwrap().0).await.unwrap() };
+        let (near, far) = tokio::join!(tokio_tungstenite::client_async(url, near), far);
+        (near.unwrap().0, far)
+    }
+
+    fn quick() -> Alive {
+        let ms = std::time::Duration::from_millis;
+        Alive::new(ms(20), ms(100))
+    }
+
+    /// A socket whose far end is gone never errors and never ends. It is the
+    /// missing pong that says so.
+    #[tokio::test]
+    async fn a_stream_that_stops_answering_pings_is_dropped() {
+        let (near, _held_but_never_read) = socket_pair().await;
+        let (tx, _rx) = tokio::sync::mpsc::channel(8);
+        let makers = crate::maker_fills::MakerFills::default();
+        let end = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            read_orders(near, &tx, &makers, quick()),
+        )
+        .await
+        .expect("it waited on a dead socket");
+        assert!(end.as_ref().is_err_and(|e| e.contains("no answer to a ping")), "{end:?}");
+        assert!(makers.take_relist(), "a session starts by listing what rests");
+    }
+
+    /// Time this task spent away from the socket is not the venue's silence,
+    /// whether or not a frame was waiting when it came back.
+    #[tokio::test]
+    async fn a_reader_that_stalled_keeps_its_healthy_stream() {
+        use tokio_tungstenite::tungstenite::Message;
+        for i in 0..20 {
+            let (mut near, mut far) = socket_pair().await;
+            let mut alive = quick();
+            let say = |s: &str| Message::Text(s.to_string());
+            far.send(say("one")).await.unwrap();
+            assert_eq!(alive.next_text(&mut near).await.as_deref(), Ok("one"));
+            if i % 2 == 0 {
+                alive.asked = Some(Instant::now());
+                far.send(say("two")).await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let venue = async {
+                if i % 2 == 1 {
+                    // Nothing was waiting: it speaks only once it is asked.
+                    far.next().await;
+                    far.send(say("two")).await.unwrap();
+                }
+            };
+            let both = async { tokio::join!(alive.next_text(&mut near), venue).0 };
+            let got = tokio::time::timeout(std::time::Duration::from_secs(2), both).await;
+            assert_eq!(got.expect("it was never asked").as_deref(), Ok("two"), "round {i}");
+        }
+    }
+
+    /// A quiet stream that answers pings is left alone, and what it says later
+    /// arrives.
+    #[tokio::test]
+    async fn a_quiet_stream_that_answers_pings_is_kept() {
+        let (near, mut far) = socket_pair().await;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let makers = crate::maker_fills::MakerFills::default();
+        let venue = async {
+            // Reading is what answers the pings.
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(400), async {
+                while far.next().await.is_some() {}
+            })
+            .await;
+            far.send(tokio_tungstenite::tungstenite::Message::Text(frame("EXECUTION_TYPE_FILL", "3")))
+                .await
+                .unwrap();
+            rx.recv().await.expect("the fill")
+        };
+        tokio::select! {
+            end = read_orders(near, &tx, &makers, quick()) => panic!("dropped: {end:?}"),
+            fill = venue => assert!(fill.line.contains(r#""cum":3"#), "{}", fill.line),
+        }
+    }
+
+    /// The stream settles a cancel itself: nothing is left to read, and a fill
+    /// whose own frame was lost is reported from the count the cancel carries.
+    #[tokio::test]
+    async fn a_cancel_frame_settles_its_order() {
+        for (cum, lost_fill) in [("0", false), ("2", true)] {
+            let (near, mut far) = socket_pair().await;
+            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+            let makers = crate::maker_fills::MakerFills::default();
+            makers.on_ack("BGT1", "will-x", Instant::now());
+            far.send(tokio_tungstenite::tungstenite::Message::Text(frame("EXECUTION_TYPE_CANCELED", cum)))
+                .await
+                .unwrap();
+            far.close(None).await.unwrap();
+            let _ = read_orders(near, &tx, &makers, quick()).await;
+            assert!(!makers.is_watching("BGT1"), "cum {cum}");
+            assert_eq!(rx.try_recv().is_ok(), lost_fill, "cum {cum}");
+        }
+    }
+
+    /// A cancel frame that does not say what filled settles nothing.
+    #[test]
+    fn only_a_cancel_frame_with_a_count_settles() {
+        for (kind, cum, settles) in [
+            ("EXECUTION_TYPE_CANCELED", "0", true),
+            ("EXECUTION_TYPE_CANCELED", "1.6", true),
+            ("EXECUTION_TYPE_CANCELED", "null", false),
+            ("EXECUTION_TYPE_FILL", "3", false),
+        ] {
+            let makers = crate::maker_fills::MakerFills::default();
+            makers.on_ack("BGT1", "will-x", Instant::now());
+            let found = note_count(&frame(kind, cum), &makers);
+            assert_eq!(found.map(|f| f.cum), (cum == "1.6").then_some(1), "{kind} {cum}");
+            assert_eq!(makers.is_watching("BGT1"), !settles, "{kind} {cum}");
+        }
     }
 
     /// A zero-fill frame is not a fill — emitting it would register a hedge
@@ -1070,8 +1288,9 @@ pub async fn kalshi_fill_feed(
                 req.headers_mut()
                     .insert(k, v.parse().map_err(|_| format!("bad header {k}"))?);
             }
-            let (mut ws, _) = tokio_tungstenite::connect_async(req)
+            let (mut ws, _) = tokio::time::timeout(SILENT_AFTER, tokio_tungstenite::connect_async(req))
                 .await
+                .map_err(|_| "connect: no answer".to_string())?
                 .map_err(|e| format!("connect: {e}"))?;
             // No market filter: we want every fill on this account, including
             // one on an order this process did not place.
@@ -1103,9 +1322,9 @@ pub async fn kalshi_fill_feed(
                 );
             }
 
-            while let Some(frame) = ws.next().await {
-                let msg = frame.map_err(|e| format!("read: {e}"))?;
-                let Message::Text(raw) = msg else { continue };
+            let mut alive = Alive::new(PING_EVERY, SILENT_AFTER);
+            loop {
+                let raw = alive.next_text(&mut ws).await?;
                 // Scoped: the guard must not be alive across the send below.
                 let out = { state.lock().expect("fill state").line(&raw) };
                 if let Some(line) = out {
@@ -1115,7 +1334,6 @@ pub async fn kalshi_fill_feed(
                     }
                 }
             }
-            Err("stream ended".to_string())
         };
 
         match attempt.await {

@@ -556,6 +556,18 @@ pub enum OrderFill {
     Average { qty: i64, avg_px: String },
 }
 
+/// The ids a PM-US batch cancel says it took.
+pub fn pmus_cancelled_ids(body: &str) -> Result<Vec<String>, VenueError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Reply {
+        canceled_order_ids: Vec<String>,
+    }
+    serde_json::from_str::<Reply>(body)
+        .map(|r| r.canceled_order_ids)
+        .map_err(|e| from_serde("pmus:cancel_many", &e))
+}
+
 /// `{"order": {...}}` or a bare order — the get_order path unwraps `order` if
 /// present (`j.get("order", j)`).
 pub fn pmus_order(body: &str) -> Result<PmOrder, VenueError> {

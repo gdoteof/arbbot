@@ -266,6 +266,14 @@ pub trait OrderSink: Send + Sync {
     /// Returns the venue's order id.
     fn place(&self, req: &PlaceRequest) -> Result<String, VenueError>;
     fn cancel(&self, req: &CancelRequest) -> Result<(), VenueError>;
+    /// See [`VenueGateway::max_cancel_batch`].
+    fn max_cancel_batch(&self) -> usize {
+        1
+    }
+    /// See [`VenueGateway::cancel_many`].
+    fn cancel_many(&self, _reqs: &[CancelRequest]) -> Result<(), VenueError> {
+        Err(VenueError::NotWired)
+    }
     /// Cancel every resting order on the account (the startup sweep and the
     /// kill-switch sweep are the same operation).
     fn cancel_all_open(&self) -> Result<(), VenueError>;
@@ -386,6 +394,12 @@ where
     }
     fn cancel(&self, req: &CancelRequest) -> Result<(), VenueError> {
         VenueGateway::cancel(self, req)
+    }
+    fn max_cancel_batch(&self) -> usize {
+        VenueGateway::max_cancel_batch(self)
+    }
+    fn cancel_many(&self, reqs: &[CancelRequest]) -> Result<(), VenueError> {
+        VenueGateway::cancel_many(self, reqs)
     }
     fn cancel_all_open(&self) -> Result<(), VenueError> {
         VenueGateway::cancel_all_open(self)

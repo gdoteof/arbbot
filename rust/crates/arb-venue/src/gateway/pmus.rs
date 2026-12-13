@@ -20,6 +20,7 @@ use std::sync::Mutex;
 const P_CREATE: &str = "/v1/orders";
 const P_OPEN: &str = "/v1/orders/open";
 const P_CANCEL_ALL: &str = "/v1/orders/open/cancel";
+const P_CANCEL_MANY: &str = "/v1/orders/batched/cancel";
 const P_BALANCES: &str = "/v1/account/balances";
 const P_POSITIONS: &str = "/v1/portfolio/positions";
 
@@ -267,24 +268,7 @@ impl<T: Transport> VenueGateway for PmusGateway<T> {
     ///     an id it has never issued — 11 such "successes" were logged on
     ///     2026-07-28 while every quote kept resting.
     fn cancel(&self, req: &CancelRequest) -> Result<(), VenueError> {
-        let CancelBy::VenueId(oid) = &req.by else {
-            return Err(VenueError::MissingField {
-                endpoint: "pmus cancel",
-                field: "venue order id (PM-US cannot resolve a client_order_id)".into(),
-            });
-        };
-        if oid.is_empty() {
-            return Err(VenueError::MissingField {
-                endpoint: "pmus cancel",
-                field: "venue order id".into(),
-            });
-        }
-        let Some(slug) = req.market_slug.as_deref() else {
-            return Err(VenueError::MissingField {
-                endpoint: "pmus cancel",
-                field: "market_slug".into(),
-            });
-        };
+        let (oid, slug) = cancel_target(req)?;
         let path = format!("/v1/order/{oid}/cancel");
         let body = wire::pmus_cancel_body(slug);
         let r = self.call(Priority::Critical, "POST", &path, Some(&body))?;
@@ -296,6 +280,40 @@ impl<T: Transport> VenueGateway for PmusGateway<T> {
             });
         }
         Ok(())
+    }
+
+    /// The documented limit. The whole request spends ONE of the 25 a second
+    /// this IP is allowed (measured 2026-12-12: 14 requests naming 280 orders in
+    /// 3s, none refused).
+    fn max_cancel_batch(&self) -> usize {
+        20
+    }
+
+    /// POST /v1/orders/batched/cancel.
+    ///
+    /// The reply lists the ids back, "an echo of the input, not a confirmation".
+    /// That is all [`Self::cancel`] gives either: PM-US answers 200 to a cancel
+    /// of an order already dead. One malformed entry refuses the whole request.
+    /// A reply that does not name every id is an error, so each is sent again.
+    fn cancel_many(&self, reqs: &[CancelRequest]) -> Result<(), VenueError> {
+        let orders = reqs.iter().map(cancel_target).collect::<Result<Vec<_>, _>>()?;
+        let body = wire::pmus_cancel_many_body(&orders);
+        let r = self.call(Priority::Critical, "POST", P_CANCEL_MANY, Some(&body))?;
+        if r.status >= 300 {
+            return Err(VenueError::Status {
+                endpoint: "pmus cancel_many",
+                status: r.status,
+                body: r.body,
+            });
+        }
+        let taken = resp::pmus_cancelled_ids(&r.body)?;
+        match orders.iter().find(|(id, _)| !taken.iter().any(|t| t == id)) {
+            Some((id, _)) => Err(VenueError::Parse {
+                endpoint: "pmus cancel_many",
+                detail: format!("the reply does not name {id}, one of {} sent", orders.len()),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// Find an order this process placed but could not read the answer for.
@@ -581,6 +599,30 @@ impl<T: Transport> VenueGateway for PmusGateway<T> {
             }),
         }
     }
+}
+
+/// The venue order id and slug a PM-US cancel needs, or the local refusal of one
+/// PM-US could not resolve — see [`PmusGateway::cancel`].
+fn cancel_target(req: &CancelRequest) -> Result<(&str, &str), VenueError> {
+    let CancelBy::VenueId(oid) = &req.by else {
+        return Err(VenueError::MissingField {
+            endpoint: "pmus cancel",
+            field: "venue order id (PM-US cannot resolve a client_order_id)".into(),
+        });
+    };
+    if oid.is_empty() {
+        return Err(VenueError::MissingField {
+            endpoint: "pmus cancel",
+            field: "venue order id".into(),
+        });
+    }
+    let Some(slug) = req.market_slug.as_deref() else {
+        return Err(VenueError::MissingField {
+            endpoint: "pmus cancel",
+            field: "market_slug".into(),
+        });
+    };
+    Ok((oid, slug))
 }
 
 fn json_empty() -> Value {
