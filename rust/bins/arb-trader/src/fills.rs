@@ -474,8 +474,9 @@ mod tests {
                     far.send(say("two")).await.unwrap();
                 }
             };
-            let (got, ()) = tokio::join!(alive.next_text(&mut near), venue);
-            assert_eq!(got.as_deref(), Ok("two"), "round {i}");
+            let both = async { tokio::join!(alive.next_text(&mut near), venue).0 };
+            let got = tokio::time::timeout(std::time::Duration::from_secs(2), both).await;
+            assert_eq!(got.expect("it was never asked").as_deref(), Ok("two"), "round {i}");
         }
     }
 
