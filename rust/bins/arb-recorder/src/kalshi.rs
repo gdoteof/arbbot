@@ -882,7 +882,8 @@ mod tests {
             .collect();
         let body = json!({"markets": markets, "cursor": ""}).to_string();
 
-        // FAIL's batch answers 429 every time; the first batch answers 429 once.
+        // FAIL's batch answers 429, then twice without a list of markets; the
+        // first batch answers 429 once.
         let (fail_asks, first_asks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let http = TcpListener::bind("127.0.0.1:0").await.expect("bind http");
         let base = format!("http://{}", http.local_addr().expect("http addr"));
@@ -895,12 +896,12 @@ mod tests {
                     let mut buf = [0u8; 4096];
                     let n = s.read(&mut buf).await.unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
-                    let throttled = if req.contains("FAIL") {
-                        fail_seen.fetch_add(1, Ordering::SeqCst);
-                        true
+                    let (seen, body) = if req.contains("FAIL") {
+                        (&fail_seen, r#"{"error":{"code":"unavailable"}}"#)
                     } else {
-                        first_seen.fetch_add(1, Ordering::SeqCst) == 0
+                        (&first_seen, body.as_str())
                     };
+                    let throttled = seen.fetch_add(1, Ordering::SeqCst) == 0;
                     let resp = if throttled {
                         "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
                     } else {
