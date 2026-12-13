@@ -224,11 +224,11 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sbsetlist-27", "2027-02-15", true),
     ("xvus-time-poty-27", "2027-12-10", true),
     // Elections take three days for the count, off the runoff where there can be
-    // one: Serbia 01-10, Tampa 04-27, Jacksonville 05-18, Mississippi's
+    // one: Serbia 01-17 at the latest, Tampa 04-27, Jacksonville 05-18, Mississippi's
     // primaries 08-31, Louisiana 11-20, Argentina 11-21, Houston 12-11.
     // Greece has not called its election; its row is PM-US's latest date. The
     // nominee rows precede the general-election rows they share a prefix with.
-    ("xvus-srbpres-26", "2027-01-13", true),
+    ("xvus-srbpres-26", "2027-01-20", true),
     ("xvus-chiround1-27", "2027-03-17", true),
     ("xvus-estparl-27", "2027-03-10", true),
     ("xvus-wicourt-27", "2027-04-09", true),
@@ -255,6 +255,7 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sen28-ianom", "2028-06-09", true),
     ("xvus-sen28-nynom", "2028-06-30", true),
     ("xvus-sen28-utnom", "2028-06-30", true),
+    ("xvus-sen28-aznom", "2028-07-21", true),
     ("xvus-sen28-winom", "2028-08-11", true),
     ("xvus-pres28-demnom", "2028-08-25", true),
     ("xvus-pres28-repnom", "2028-08-25", true),
@@ -539,6 +540,7 @@ mod tests {
             ("xvus-houstonmayor-27-johnwhitmire", "2027-12-14"),
             ("xvus-sen28-ohnomr-jimjordan", "2028-03-24"),
             ("xvus-sen28-oh-d", "2028-11-10"),
+            ("xvus-sen28-aznomr-karilake", "2028-07-21"),
             ("xvus-pres28-demnom-gavinnewsom", "2028-08-25"),
             ("xvus-pres28-winner-jdvance", "2029-01-21"),
             ("xvus-pres28-party-d", "2028-11-10"),

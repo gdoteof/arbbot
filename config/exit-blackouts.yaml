@@ -559,7 +559,37 @@
 
 - family: ust-26dec
   from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
-  why: the last December par yield curve, out about 18:00 ET; Kalshi stops trading at 10:00 ET 01-01, PM-US does not
+  why: the last December par yield curve, out about 18:00 ET; Kalshi stops trading at 15:30 ET that day, PM-US does not
+  entries: true
+
+- family: oscars-
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  until: 2027-01-05T05:00:00Z
+  why: Critics Choice Awards 2027-01-03; its winners move the Oscars
+  entries: true
+
+- family: oscarnom-27
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  until: 2027-01-05T05:00:00Z
+  why: Critics Choice Awards 2027-01-03; its winners move the Oscar nominations
+  entries: true
+
+- family: globes-27
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  until: 2027-01-05T05:00:00Z
+  why: Critics Choice Awards 2027-01-03; its winners move the Golden Globes
+  entries: true
+
+- family: oscars-
+  from: 2027-01-10T05:00:00Z   # 2027-01-10 00:00 ET
+  until: 2027-01-12T05:00:00Z
+  why: Golden Globe Awards 2027-01-10; its winners move the Oscars
+  entries: true
+
+- family: oscarnom-27
+  from: 2027-01-10T05:00:00Z   # 2027-01-10 00:00 ET
+  until: 2027-01-12T05:00:00Z
+  why: Golden Globe Awards 2027-01-10; its winners move the Oscar nominations
   entries: true
 
 - family: wicourt-27
@@ -577,6 +607,24 @@
   from: 2027-01-15T05:00:00Z   # 2027-01-15 00:00 ET
   until: 2027-01-17T05:00:00Z
   why: Jacksonville qualifying closes 2027-01-15 12:00 ET; a candidate who does not qualify cannot win
+  entries: true
+
+- family: tampamayor-27
+  from: 2027-01-15T05:00:00Z   # 2027-01-15 00:00 ET
+  until: 2027-01-17T05:00:00Z
+  why: Tampa qualifying closes 2027-01-15 12:00 ET; a candidate who does not qualify cannot win
+  entries: true
+
+- family: fedmtg-27mar
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  until: 2027-01-28T05:00:00Z
+  why: FOMC decision 2027-01-27 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: fedmtg-27apr
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  until: 2027-01-28T05:00:00Z
+  why: FOMC decision 2027-01-27 14:00 ET; it moves the later meetings
   entries: true
 
 - family: gov27-msnom
@@ -612,6 +660,29 @@
 - family: naismith-27
   from: 2027-03-19T04:00:00Z   # 2027-03-19 00:00 EDT
   why: Naismith semifinalists 2027-03-19, finalists 03-25, winner 04-04
+  entries: true
+
+- family: oscars-
+  from: 2027-02-21T05:00:00Z   # 2027-02-21 00:00 ET
+  until: 2027-02-22T05:00:00Z
+  why: BAFTA Film Awards 2027-02-21; its winners move the Oscars
+  entries: true
+
+- family: oscars-
+  from: 2027-02-27T05:00:00Z   # 2027-02-27 00:00 ET
+  until: 2027-03-02T05:00:00Z
+  why: Producers Guild 2027-02-27 and Actor Awards 02-28; their winners move the Oscars
+  entries: true
+
+- family: oscars-
+  from: 2027-03-14T05:00:00Z   # 2027-03-14 00:00 ET
+  why: 99th Academy Awards 2027-03-14
+  entries: true
+
+- family: fedmtg-27apr
+  from: 2027-03-17T04:00:00Z   # 2027-03-17 00:00 EDT
+  until: 2027-03-18T04:00:00Z
+  why: FOMC decision 2027-03-17 14:00 ET; it moves the later meetings
   entries: true
 
 - family: wicourt-27
@@ -699,6 +770,35 @@
 - family: prim28-ia
   from: 2028-01-03T05:00:00Z   # 2028-01-03 00:00 ET
   why: Iowa Republican caucuses; no official date, 2028-01-03 is the earliest reported
+  entries: true
+
+- family: prim28
+  from: 2028-01-22T05:00:00Z   # 2028-01-22 00:00 ET
+  until: 2028-01-25T05:00:00Z
+  why: South Carolina Democrats vote 2028-01-22; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-01T05:00:00Z   # 2028-02-01 00:00 ET
+  until: 2028-02-03T05:00:00Z
+  why: Nevada Democrats vote 2028-02-01; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-15T05:00:00Z   # 2028-02-15 00:00 ET
+  until: 2028-02-17T05:00:00Z
+  why: New Mexico Democrats vote 2028-02-15; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-22T05:00:00Z   # 2028-02-22 00:00 ET
+  until: 2028-02-24T05:00:00Z
+  why: Michigan Democrats vote 2028-02-22; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-29T05:00:00Z   # 2028-02-29 00:00 ET
+  why: the last of the early primaries, Virginia 2028-02-29
   entries: true
 
 - family: sen28-ohnom
