@@ -439,8 +439,8 @@
   entries: true
 
 - family: sbsetlist-27
-  from: 2027-02-13T05:00:00Z   # 2027-02-13 00:00 ET
-  why: Super Bowl LXI halftime 2027-02-14
+  from: 2027-02-01T05:00:00Z   # 2027-02-01 00:00 ET
+  why: Super Bowl LXI halftime 2027-02-14; songs leak from rehearsals in the two weeks before
   entries: true
 
 - family: chiround1-27
@@ -507,4 +507,332 @@
 - family: sen28-winom
   from: 2028-08-08T04:00:00Z   # 2028-08-08 00:00 EDT
   why: Wisconsin primary 2028-08-08
+  entries: true
+
+- family: oscars-27-bestanimshort
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestintl
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestlashort
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestmakeup
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestscore
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestsound
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: oscars-27-bestvfx
+  from: 2026-12-15T05:00:00Z   # 2026-12-15 00:00 ET
+  until: 2026-12-17T05:00:00Z
+  why: Oscars shortlists 2026-12-15; a title left off cannot win
+  entries: true
+
+- family: srbpres-26
+  from: 2026-12-26T23:00:00Z   # 2026-12-27 00:00 Belgrade
+  until: 2026-12-29T05:00:00Z
+  why: Serbian presidential election, first round 2026-12-27
+  entries: true
+
+- family: ust-26dec
+  from: 2026-12-31T05:00:00Z   # 2026-12-31 00:00 ET
+  why: the last December par yield curve, out about 18:00 ET; Kalshi stops trading at 15:30 ET that day, PM-US does not
+  entries: true
+
+- family: oscars-
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  until: 2027-01-05T05:00:00Z
+  why: Critics Choice Awards 2027-01-03; its winners move the Oscars
+  entries: true
+
+- family: oscarnom-27
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  until: 2027-01-05T05:00:00Z
+  why: Critics Choice Awards 2027-01-03; its winners move the Oscar nominations
+  entries: true
+
+- family: globes-27
+  from: 2027-01-03T05:00:00Z   # 2027-01-03 00:00 ET
+  until: 2027-01-05T05:00:00Z
+  why: Critics Choice Awards 2027-01-03; its winners move the Golden Globes
+  entries: true
+
+- family: oscars-
+  from: 2027-01-10T05:00:00Z   # 2027-01-10 00:00 ET
+  until: 2027-01-12T05:00:00Z
+  why: Golden Globe Awards 2027-01-10; its winners move the Oscars
+  entries: true
+
+- family: oscarnom-27
+  from: 2027-01-10T05:00:00Z   # 2027-01-10 00:00 ET
+  until: 2027-01-12T05:00:00Z
+  why: Golden Globe Awards 2027-01-10; its winners move the Oscar nominations
+  entries: true
+
+- family: wicourt-27
+  from: 2027-01-05T05:00:00Z   # 2027-01-05 00:00 ET
+  until: 2027-01-13T05:00:00Z
+  why: Wisconsin nomination papers are due 2027-01-05 and candidates certified 01-12; one who does not file cannot win
+  entries: true
+
+- family: srbpres-26
+  from: 2027-01-09T23:00:00Z   # 2027-01-10 00:00 Belgrade
+  why: Serbian presidential runoff, expected 2027-01-10
+  entries: true
+
+- family: jaxmayor-27
+  from: 2027-01-15T05:00:00Z   # 2027-01-15 00:00 ET
+  until: 2027-01-17T05:00:00Z
+  why: Jacksonville qualifying closes 2027-01-15 12:00 ET; a candidate who does not qualify cannot win
+  entries: true
+
+- family: tampamayor-27
+  from: 2027-01-15T05:00:00Z   # 2027-01-15 00:00 ET
+  until: 2027-01-17T05:00:00Z
+  why: Tampa qualifying closes 2027-01-15 12:00 ET; a candidate who does not qualify cannot win
+  entries: true
+
+- family: fedmtg-27mar
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  until: 2027-01-28T05:00:00Z
+  why: FOMC decision 2027-01-27 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: fedmtg-27apr
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  until: 2027-01-28T05:00:00Z
+  why: FOMC decision 2027-01-27 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: gov27-msnom
+  from: 2027-02-01T05:00:00Z   # 2027-02-01 00:00 ET
+  until: 2027-02-03T05:00:00Z
+  why: Mississippi qualifying closes 2027-02-01 17:00 CT; a candidate who does not qualify cannot win
+  entries: true
+
+- family: columbusmayor-27
+  from: 2027-02-03T05:00:00Z   # 2027-02-03 00:00 ET
+  until: 2027-02-05T05:00:00Z
+  why: Columbus petitions are due 2027-02-03 16:00 ET; a candidate who does not file cannot win
+  entries: true
+
+- family: naismith-27
+  from: 2027-02-11T05:00:00Z   # 2027-02-11 00:00 ET
+  until: 2027-02-13T05:00:00Z
+  why: Naismith midseason list of 30, 2027-02-11
+  entries: true
+
+- family: wicourt-27
+  from: 2027-02-16T05:00:00Z   # 2027-02-16 00:00 ET
+  until: 2027-02-19T05:00:00Z
+  why: Wisconsin Supreme Court primary 2027-02-16, held if more than two file
+  entries: true
+
+- family: jaxmayor-27
+  from: 2027-03-09T05:00:00Z   # 2027-03-09 00:00 ET
+  until: 2027-03-13T05:00:00Z
+  why: Jacksonville first election 2027-03-09; a majority wins outright
+  entries: true
+
+- family: naismith-27
+  from: 2027-03-19T04:00:00Z   # 2027-03-19 00:00 EDT
+  why: Naismith semifinalists 2027-03-19, finalists 03-25, winner 04-04
+  entries: true
+
+- family: oscars-
+  from: 2027-02-21T05:00:00Z   # 2027-02-21 00:00 ET
+  until: 2027-02-22T05:00:00Z
+  why: BAFTA Film Awards 2027-02-21; its winners move the Oscars
+  entries: true
+
+- family: oscars-
+  from: 2027-02-27T05:00:00Z   # 2027-02-27 00:00 ET
+  until: 2027-03-02T05:00:00Z
+  why: Producers Guild 2027-02-27 and Actor Awards 02-28; their winners move the Oscars
+  entries: true
+
+- family: oscars-
+  from: 2027-03-14T05:00:00Z   # 2027-03-14 00:00 ET
+  why: 99th Academy Awards 2027-03-14
+  entries: true
+
+- family: fedmtg-27apr
+  from: 2027-03-17T04:00:00Z   # 2027-03-17 00:00 EDT
+  until: 2027-03-18T04:00:00Z
+  why: FOMC decision 2027-03-17 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: wicourt-27
+  from: 2027-04-06T04:00:00Z   # 2027-04-06 00:00 EDT
+  why: Wisconsin Supreme Court election 2027-04-06
+  entries: true
+
+- family: finparl-27
+  from: 2027-04-17T21:00:00Z   # 2027-04-18 00:00 Helsinki
+  why: Finnish parliamentary election 2027-04-18
+  entries: true
+
+- family: grcparl-27
+  from: 2027-01-16T22:00:00Z   # 2027-01-17 00:00 Athens
+  until: 2027-01-19T05:00:00Z
+  why: Greek snap election, reported 2026-12-12 as under discussion for 2027-01-17 and not called
+  entries: true
+
+- family: grcparl-27
+  from: 2027-05-01T04:00:00Z   # 2027-05-01 00:00 EDT
+  why: Greek parliamentary election, not called; the government says from May 2027. Move this row when a date is set
+  entries: true
+
+- family: columbusmayor-27
+  from: 2027-05-04T04:00:00Z   # 2027-05-04 00:00 EDT
+  until: 2027-05-07T04:00:00Z
+  why: Columbus primary 2027-05-04, held if more than two file
+  entries: true
+
+- family: jaxmayor-27
+  from: 2027-05-18T04:00:00Z   # 2027-05-18 00:00 EDT
+  why: Jacksonville general election 2027-05-18
+  entries: true
+
+- family: sen27-mnnom
+  from: 2027-06-01T04:00:00Z   # 2027-06-01 00:00 EDT
+  until: 2027-06-03T04:00:00Z
+  why: Minnesota filing for the special Senate primary closes 2027-06-01
+  entries: true
+
+- family: mexdep-27
+  from: 2027-06-06T06:00:00Z   # 2027-06-06 00:00 Mexico City
+  why: Mexican Chamber of Deputies election 2027-06-06
+  entries: true
+
+- family: gov27-msnom
+  from: 2027-08-03T04:00:00Z   # 2027-08-03 00:00 EDT
+  until: 2027-08-07T04:00:00Z
+  why: Mississippi primary 2027-08-03; a majority wins outright
+  entries: true
+
+- family: houstonmayor-27
+  from: 2027-08-16T04:00:00Z   # 2027-08-16 00:00 EDT
+  until: 2027-08-18T04:00:00Z
+  why: Houston filing closes 2027-08-16 17:00 CT; a candidate who does not file cannot win
+  entries: true
+
+- family: gov27-msnom
+  from: 2027-08-31T04:00:00Z   # 2027-08-31 00:00 EDT
+  why: Mississippi primary runoff 2027-08-31
+  entries: true
+
+- family: gov27-la
+  from: 2027-10-09T04:00:00Z   # 2027-10-09 00:00 EDT
+  until: 2027-10-13T04:00:00Z
+  why: Louisiana governor, open primary 2027-10-09; a majority wins outright
+  entries: true
+
+- family: columbusmayor-27
+  from: 2027-11-02T04:00:00Z   # 2027-11-02 00:00 EDT
+  why: Columbus general election 2027-11-02
+  entries: true
+
+- family: houstonmayor-27
+  from: 2027-11-02T04:00:00Z   # 2027-11-02 00:00 EDT
+  until: 2027-11-06T04:00:00Z
+  why: Houston election 2027-11-02; a majority wins outright
+  entries: true
+
+- family: houstonmayor-27
+  from: 2027-12-04T05:00:00Z   # 2027-12-04 00:00 ET
+  why: Houston runoff, 2027-12-04 or 12-11
+  entries: true
+
+- family: prim28-ia
+  from: 2028-01-03T05:00:00Z   # 2028-01-03 00:00 ET
+  why: Iowa Republican caucuses; no official date, 2028-01-03 is the earliest reported
+  entries: true
+
+- family: prim28
+  from: 2028-01-22T05:00:00Z   # 2028-01-22 00:00 ET
+  until: 2028-01-25T05:00:00Z
+  why: South Carolina Democrats vote 2028-01-22; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-01T05:00:00Z   # 2028-02-01 00:00 ET
+  until: 2028-02-03T05:00:00Z
+  why: Nevada Democrats vote 2028-02-01; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-15T05:00:00Z   # 2028-02-15 00:00 ET
+  until: 2028-02-17T05:00:00Z
+  why: New Mexico Democrats vote 2028-02-15; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-22T05:00:00Z   # 2028-02-22 00:00 ET
+  until: 2028-02-24T05:00:00Z
+  why: Michigan Democrats vote 2028-02-22; the result moves the later primaries
+  entries: true
+
+- family: prim28
+  from: 2028-02-29T05:00:00Z   # 2028-02-29 00:00 ET
+  why: the last of the early primaries, Virginia 2028-02-29
+  entries: true
+
+- family: sen28-ohnom
+  from: 2028-03-21T04:00:00Z   # 2028-03-21 00:00 EDT
+  why: Ohio primary 2028-03-21
+  entries: true
+
+- family: sen28-utnom
+  from: 2028-04-22T04:00:00Z   # 2028-04-22 00:00 EDT
+  until: 2028-05-03T04:00:00Z
+  why: Utah party conventions, a Saturday in late April 2028, date not set; a candidate can be knocked out there
+  entries: true
+
+- family: sen28-panom
+  from: 2028-04-25T04:00:00Z   # 2028-04-25 00:00 EDT
+  why: Pennsylvania primary 2028-04-25
+  entries: true
+
+- family: sen28-ianom
+  from: 2028-06-06T04:00:00Z   # 2028-06-06 00:00 EDT
+  why: Iowa primary 2028-06-06
+  entries: true
+
+- family: sen28-utnom
+  from: 2028-06-27T04:00:00Z   # 2028-06-27 00:00 EDT
+  why: Utah primary 2028-06-27
+  entries: true
+
+- family: sen28-aznom
+  from: 2028-07-18T04:00:00Z   # 2028-07-18 00:00 EDT
+  why: Arizona primary 2028-07-18
+  entries: true
+
+- family: gov28
+  from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
+  why: general election 2028-11-07
   entries: true

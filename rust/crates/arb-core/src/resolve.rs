@@ -224,11 +224,11 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sbsetlist-27", "2027-02-15", true),
     ("xvus-time-poty-27", "2027-12-10", true),
     // Elections take three days for the count, off the runoff where there can be
-    // one: Serbia 01-10, Tampa 04-27, Jacksonville 05-18, Mississippi's
-    // primaries 08-24, Louisiana 11-13, Argentina 11-21.
+    // one: Serbia 01-17 at the latest, Tampa 04-27, Jacksonville 05-18, Mississippi's
+    // primaries 08-31, Louisiana 11-20, Argentina 11-21, Houston 12-11.
     // Greece has not called its election; its row is PM-US's latest date. The
     // nominee rows precede the general-election rows they share a prefix with.
-    ("xvus-srbpres-26", "2027-01-13", true),
+    ("xvus-srbpres-26", "2027-01-20", true),
     ("xvus-chiround1-27", "2027-03-17", true),
     ("xvus-estparl-27", "2027-03-10", true),
     ("xvus-wicourt-27", "2027-04-09", true),
@@ -238,10 +238,11 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-mexdep-27", "2027-06-09", true),
     ("xvus-grcparl-27", "2027-07-28", true),
     ("xvus-sen27-mnnom", "2027-08-13", true),
-    ("xvus-gov27-msnom", "2027-08-27", true),
-    ("xvus-gov27-la", "2027-11-16", true),
+    ("xvus-gov27-msnom", "2027-09-03", true),
+    ("xvus-gov27-la", "2027-11-23", true),
     ("xvus-gov27", "2027-11-05", true),
     ("xvus-columbusmayor-27", "2027-11-05", true),
+    ("xvus-houstonmayor-27", "2027-12-14", true),
     ("xvus-argpres-27", "2027-11-24", true),
     // 2028. The early-state primaries run 01-22 to 02-29 and share the last
     // one's date. Nominations are dated at the end of the convention window.
@@ -254,6 +255,7 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sen28-ianom", "2028-06-09", true),
     ("xvus-sen28-nynom", "2028-06-30", true),
     ("xvus-sen28-utnom", "2028-06-30", true),
+    ("xvus-sen28-aznom", "2028-07-21", true),
     ("xvus-sen28-winom", "2028-08-11", true),
     ("xvus-pres28-demnom", "2028-08-25", true),
     ("xvus-pres28-repnom", "2028-08-25", true),
@@ -532,11 +534,13 @@ mod tests {
             ("xvus-nba-27-allstar-stephencurry", "2027-02-21"),
             ("xvus-nba-27-mvp-nikolajokic", "2027-05-17"),
             ("xvus-nba-27-roy-ajdybantsa", "2027-06-18"),
-            ("xvus-gov27-msnomr-tatereeves", "2027-08-27"),
+            ("xvus-gov27-msnomr-tatereeves", "2027-09-03"),
             ("xvus-gov27-ms-r", "2027-11-05"),
-            ("xvus-gov27-la-r", "2027-11-16"),
+            ("xvus-gov27-la-r", "2027-11-23"),
+            ("xvus-houstonmayor-27-johnwhitmire", "2027-12-14"),
             ("xvus-sen28-ohnomr-jimjordan", "2028-03-24"),
             ("xvus-sen28-oh-d", "2028-11-10"),
+            ("xvus-sen28-aznomr-karilake", "2028-07-21"),
             ("xvus-pres28-demnom-gavinnewsom", "2028-08-25"),
             ("xvus-pres28-winner-jdvance", "2029-01-21"),
             ("xvus-pres28-party-d", "2028-11-10"),
