@@ -197,8 +197,9 @@ const EXEC_QUEUE: usize = 1024;
 const MAX_IN_FLIGHT: usize = 8;
 
 /// The token bucket's depth: requests that may leave back to back after a quiet
-/// spell. PM-US refuses an IP past 25 requests a second, and other callers here
-/// share that allowance, so this is kept small.
+/// spell. PM-US refuses an IP at around 110 requests in ten seconds (measured;
+/// `maker_fills` has the figures), and other callers here share that allowance,
+/// so this is kept small.
 const BURST: f64 = 2.0;
 
 /// Tokens a taker may borrow past an empty bucket, so a hedge does not wait out

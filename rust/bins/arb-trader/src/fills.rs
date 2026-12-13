@@ -177,21 +177,24 @@ pub fn pmus_fill_line(raw: &str) -> Option<String> {
     )
 }
 
-/// The order a CANCELED execution ends, and what it filled in all. A frame
-/// without a readable count settles nothing.
-fn pmus_cancel_frame(raw: &str) -> Option<(String, i64)> {
+/// Tell the watch what a frame says an order has filled, and settle the order
+/// if the frame is the CANCELED execution that ends it. A frame without a
+/// readable count says nothing.
+fn note_count(raw: &str, makers: &crate::maker_fills::MakerFills) -> Option<crate::maker_fills::Found> {
     let msg: Value = serde_json::from_str(raw).ok()?;
     let ex = msg.get("orderSubscriptionUpdate")?.get("execution")?;
-    if ex.get("type")?.as_str()? != "EXECUTION_TYPE_CANCELED" {
-        return None;
-    }
     let order = ex.get("order")?;
+    let id = order.get("id")?.as_str()?;
     let cum = whole_contracts(order.get("cumQuantity")?)?;
-    Some((order.get("id")?.as_str()?.to_string(), cum))
+    if ex.get("type")?.as_str()? == "EXECUTION_TYPE_CANCELED" {
+        return makers.on_cancel_frame(id, cum);
+    }
+    makers.on_fill_frame(id, cum);
+    None
 }
 
-/// How often a fill stream is pinged, and how long it may say nothing, not even
-/// a pong, before it is reconnected.
+/// How often a fill stream is pinged, and how long a ping may go unanswered, with
+/// nothing else heard either, before the stream is reconnected.
 ///
 /// A quiet account still answers pings. A socket whose other end is gone does
 /// not, and a read on it waits for ever: the ORDER stream opened 2026-11-30
@@ -203,12 +206,14 @@ const SILENT_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
 struct Alive {
     ping: tokio::time::Interval,
     silent_after: std::time::Duration,
-    heard: Instant,
+    /// When the oldest unanswered ping left. Time since the last frame would
+    /// also count time this task spent not reading.
+    asked: Option<Instant>,
 }
 
 impl Alive {
     fn new(ping_every: std::time::Duration, silent_after: std::time::Duration) -> Self {
-        Alive { ping: tokio::time::interval(ping_every), silent_after, heard: Instant::now() }
+        Alive { ping: tokio::time::interval(ping_every), silent_after, asked: None }
     }
 
     /// The next text frame. `Err` when the stream ended, failed or went silent.
@@ -222,15 +227,17 @@ impl Alive {
         use tokio_tungstenite::tungstenite::Message;
         loop {
             tokio::select! {
+                // What has already arrived counts before the silence does.
+                biased;
                 frame = ws.next() => {
                     let frame = frame.ok_or("stream ended")?.map_err(|e| format!("read: {e}"))?;
-                    self.heard = Instant::now();
+                    self.asked = None;
                     if let Message::Text(raw) = frame {
                         return Ok(raw);
                     }
                 }
                 _ = self.ping.tick() => {
-                    let silent = self.heard.elapsed();
+                    let silent = self.asked.get_or_insert_with(Instant::now).elapsed();
                     if silent > self.silent_after {
                         return Err(format!("no answer to a ping in {:.0}s", silent.as_secs_f64()));
                     }
@@ -259,6 +266,7 @@ where
     // like a quiet book.
     let mut frames: u64 = 0;
     let mut lagging = false;
+    makers.relist();
     loop {
         let raw = alive
             .next_text(&mut ws)
@@ -291,9 +299,7 @@ where
                 return Ok(()); // engine gone
             }
         }
-        if let Some(found) =
-            pmus_cancel_frame(&raw).and_then(|(id, cum)| makers.on_cancel_frame(&id, cum))
-        {
+        if let Some(found) = note_count(&raw, makers) {
             crate::maker_fills::report(tx, found).await;
         }
     }
@@ -442,6 +448,35 @@ mod tests {
         .await
         .expect("it waited on a dead socket");
         assert!(end.as_ref().is_err_and(|e| e.contains("no answer to a ping")), "{end:?}");
+        assert!(makers.take_relist(), "a session starts by listing what rests");
+    }
+
+    /// Time this task spent away from the socket is not the venue's silence,
+    /// whether or not a frame was waiting when it came back.
+    #[tokio::test]
+    async fn a_reader_that_stalled_keeps_its_healthy_stream() {
+        use tokio_tungstenite::tungstenite::Message;
+        for i in 0..20 {
+            let (mut near, mut far) = socket_pair().await;
+            let mut alive = quick();
+            let say = |s: &str| Message::Text(s.to_string());
+            far.send(say("one")).await.unwrap();
+            assert_eq!(alive.next_text(&mut near).await.as_deref(), Ok("one"));
+            if i % 2 == 0 {
+                alive.asked = Some(Instant::now());
+                far.send(say("two")).await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let venue = async {
+                if i % 2 == 1 {
+                    // Nothing was waiting: it speaks only once it is asked.
+                    far.next().await;
+                    far.send(say("two")).await.unwrap();
+                }
+            };
+            let (got, ()) = tokio::join!(alive.next_text(&mut near), venue);
+            assert_eq!(got.as_deref(), Ok("two"), "round {i}");
+        }
     }
 
     /// A quiet stream that answers pings is left alone, and what it says later
@@ -489,11 +524,19 @@ mod tests {
 
     /// A cancel frame that does not say what filled settles nothing.
     #[test]
-    fn a_cancel_frame_needs_a_count() {
-        assert_eq!(pmus_cancel_frame(&frame("EXECUTION_TYPE_CANCELED", "0")), Some(("BGT1".into(), 0)));
-        assert_eq!(pmus_cancel_frame(&frame("EXECUTION_TYPE_CANCELED", "1.6")), Some(("BGT1".into(), 1)));
-        assert_eq!(pmus_cancel_frame(&frame("EXECUTION_TYPE_CANCELED", "null")), None);
-        assert_eq!(pmus_cancel_frame(&frame("EXECUTION_TYPE_FILL", "3")), None);
+    fn only_a_cancel_frame_with_a_count_settles() {
+        for (kind, cum, settles) in [
+            ("EXECUTION_TYPE_CANCELED", "0", true),
+            ("EXECUTION_TYPE_CANCELED", "1.6", true),
+            ("EXECUTION_TYPE_CANCELED", "null", false),
+            ("EXECUTION_TYPE_FILL", "3", false),
+        ] {
+            let makers = crate::maker_fills::MakerFills::default();
+            makers.on_ack("BGT1", "will-x", Instant::now());
+            let found = note_count(&frame(kind, cum), &makers);
+            assert_eq!(found.map(|f| f.cum), (cum == "1.6").then_some(1), "{kind} {cum}");
+            assert_eq!(makers.is_watching("BGT1"), !settles, "{kind} {cum}");
+        }
     }
 
     /// A zero-fill frame is not a fill — emitting it would register a hedge

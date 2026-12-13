@@ -15,7 +15,9 @@
 //!     terminal read for any that left the book without a cancel of ours.
 //!
 //! The listing runs every [`STALE_POLL`] while
-//! `fills::pmus_order_stream_stale()` and every [`BACKSTOP_POLL`] otherwise.
+//! `fills::pmus_order_stream_stale()` and every [`BACKSTOP_POLL`] otherwise,
+//! and once each time the stream connects: it does not replay what it missed,
+//! and the venue closes it about hourly.
 //!
 //! What it finds goes to the engine as an ordinary `fill` event on the venue's
 //! id, the shape the stream emits. The fill ledger takes cumulative counts, so
@@ -40,7 +42,7 @@ use crate::feed::FeedMsg;
 use crate::sink::OrderSink;
 use arb_core::clock::now_ns;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Sender;
@@ -97,6 +99,8 @@ struct Watched {
     acked: Instant,
     /// The highest cumulative count already sent to the engine.
     reported: i64,
+    /// The highest cumulative count the stream has shown.
+    streamed: i64,
     read: Option<Pending>,
     /// Read rounds the venue never answered.
     unread_rounds: u32,
@@ -132,6 +136,7 @@ pub fn shared() -> &'static Arc<MakerFills> {
 pub struct MakerFills {
     orders: Mutex<BTreeMap<String, Watched>>,
     wake: tokio::sync::Notify,
+    relist: AtomicBool,
 }
 
 impl MakerFills {
@@ -145,6 +150,7 @@ impl MakerFills {
             market: market.to_string(),
             acked: now,
             reported: 0,
+            streamed: 0,
             read: None,
             unread_rounds: 0,
             listing_misses: 0,
@@ -166,10 +172,36 @@ impl MakerFills {
         }
     }
 
+    /// List the open orders now, whatever the interval says.
+    pub fn relist(&self) {
+        self.relist.store(true, Ordering::Relaxed);
+        self.wake.notify_one();
+    }
+
+    pub fn take_relist(&self) -> bool {
+        self.relist.swap(false, Ordering::Relaxed)
+    }
+
+    /// The stream says the order has filled `cum` in all.
+    pub fn on_fill_frame(&self, venue_order_id: &str, cum: i64) {
+        if let Some(w) = self.lock().get_mut(venue_order_id) {
+            w.streamed = w.streamed.max(cum);
+        }
+    }
+
     /// The stream says the order is cancelled, `cum` contracts filled in all.
-    /// Nothing is left to read.
+    /// Nothing is left to read, unless the stream has already shown more.
     pub fn on_cancel_frame(&self, venue_order_id: &str, cum: i64) -> Option<Found> {
-        self.settle(&mut self.lock(), venue_order_id, cum)
+        let mut g = self.lock();
+        let streamed = g.get(venue_order_id)?.streamed;
+        if cum < streamed {
+            eprintln!(
+                "[fills] ### polymarket_us order {venue_order_id}: its CANCELED frame counts \
+                 {cum} filled, an earlier frame counted {streamed}. Reading the order instead."
+            );
+            return None;
+        }
+        self.settle(&mut g, venue_order_id, cum)
     }
 
     /// Stop watching an order whose final count is known.
@@ -178,6 +210,7 @@ impl MakerFills {
         (cum > w.reported).then(|| Found { venue_order_id: id.to_string(), market: w.market, cum })
     }
 
+    /// Orders owed a read by now.
     fn due(&self, now: Instant) -> Vec<String> {
         self.lock()
             .iter()
@@ -349,8 +382,13 @@ pub async fn run(watch: Arc<MakerFills>, sink: Arc<dyn OrderSink>, acks: Sender<
         }
         was_stale = Some(stale);
         let every = if stale { STALE_POLL } else { BACKSTOP_POLL };
+        if watch.take_relist() {
+            listed = None;
+        }
 
-        for id in watch.due(Instant::now()) {
+        // One read a pass, so a burst of cancels cannot hold up the listing.
+        // It is what finds the fills on the orders still resting.
+        if let Some(id) = watch.due(Instant::now()).into_iter().next() {
             let (s, vid) = (sink.clone(), id.clone());
             let answer = match tokio::task::spawn_blocking(move || s.terminal_filled_qty(&vid)).await {
                 Ok(Ok(n)) => Ok(n),
@@ -406,6 +444,84 @@ mod tests {
 
     fn t0() -> Instant {
         Instant::now()
+    }
+
+    /// A venue that says every cancelled order filled nothing.
+    #[derive(Default)]
+    struct Book {
+        rows: Mutex<BTreeMap<String, Option<i64>>>,
+        listings: AtomicU64,
+    }
+
+    impl OrderSink for Book {
+        fn place(&self, _: &arb_venue::PlaceRequest) -> Result<String, arb_venue::VenueError> {
+            unreachable!()
+        }
+        fn cancel(&self, _: &arb_venue::CancelRequest) -> Result<(), arb_venue::VenueError> {
+            unreachable!()
+        }
+        fn cancel_all_open(&self) -> Result<(), arb_venue::VenueError> {
+            unreachable!()
+        }
+        fn resting_order_ids(&self) -> Result<Vec<String>, arb_venue::VenueError> {
+            unreachable!()
+        }
+        fn terminal_filled_qty(&self, _: &str) -> Result<Option<i64>, arb_venue::VenueError> {
+            Ok(Some(0))
+        }
+        fn resting_filled_qtys(&self) -> Result<BTreeMap<String, Option<i64>>, arb_venue::VenueError> {
+            self.listings.fetch_add(1, Ordering::Relaxed);
+            Ok(self.rows.lock().unwrap().clone())
+        }
+    }
+
+    /// The fills on resting orders come from the listing, so it may not wait
+    /// for the paced reads behind a burst of cancels.
+    #[tokio::test]
+    async fn a_burst_of_cancels_does_not_hold_up_the_listing() {
+        let watch = Arc::new(MakerFills::default());
+        for id in ["a1", "a2", "a3", "a4", "a5", "a6"] {
+            watch.on_ack(id, "will-x", t0());
+            watch.read_at(id, t0());
+        }
+        watch.on_ack("resting", "will-x", t0());
+        let book = Arc::new(Book { rows: Mutex::new(rows(&[("resting", Some(2))])), ..Default::default() });
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let reader = tokio::spawn(run(watch, book, tx));
+        let fill = tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await;
+        reader.abort();
+        assert!(fill.expect("the listing waited").unwrap().line.contains(r#""order_id":"resting""#));
+    }
+
+    /// The stream does not replay what it missed while it was away.
+    #[tokio::test]
+    async fn a_new_stream_session_lists_the_open_orders_at_once() {
+        let watch = Arc::new(MakerFills::default());
+        watch.on_ack("resting", "will-x", t0());
+        let book = Arc::new(Book { rows: Mutex::new(rows(&[("resting", Some(0))])), ..Default::default() });
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let reader = tokio::spawn(run(watch.clone(), book.clone(), tx));
+        while book.listings.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        *book.rows.lock().unwrap() = rows(&[("resting", Some(2))]);
+        watch.relist();
+        let fill = tokio::time::timeout(Duration::from_millis(1500), rx.recv()).await;
+        reader.abort();
+        assert!(fill.expect("it waited for the interval").unwrap().line.contains(r#""cum":2"#));
+    }
+
+    /// A count that went down is not a final count.
+    #[test]
+    fn a_cancel_frame_below_an_earlier_fill_leaves_the_order_to_a_read() {
+        let (w, t) = (MakerFills::default(), t0());
+        w.on_ack("V1", "will-x", t);
+        w.on_fill_frame("V1", 5);
+        w.on_fill_frame("V1", 3);
+        w.read_at("V1", t);
+        assert_eq!(w.on_cancel_frame("V1", 4), None);
+        assert_eq!(w.due(t), ["V1"]);
+        assert_eq!(w.on_cancel_frame("V1", 5), Some(found("V1", 5)));
     }
 
     fn rows(r: &[(&str, Option<i64>)]) -> BTreeMap<String, Option<i64>> {
