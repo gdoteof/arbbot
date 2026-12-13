@@ -100,13 +100,14 @@ pub fn normalize_ws_trade(msg: &Value, seq: u64) -> Option<TapeEvent> {
 /// new-total YES-denominated deltas.
 #[derive(Default)]
 pub struct KalshiWsBook {
-    sizes: HashMap<(String, String, String), Dec>,
+    /// ticker -> (side, price) -> total.
+    sizes: HashMap<String, HashMap<(String, String), Dec>>,
 }
 
 impl KalshiWsBook {
     pub fn on_snapshot(&mut self, msg: &Value, seq: u64) -> Option<TapeEvent> {
         let ticker = msg.get("market_ticker")?.as_str()?.to_owned();
-        self.sizes.retain(|k, _| k.0 != ticker);
+        let mut sizes = HashMap::new();
         let mut fp = serde_json::Map::new();
         for side in ["yes", "no"] {
             let ladder = msg
@@ -116,11 +117,12 @@ impl KalshiWsBook {
                 .unwrap_or(Value::Array(vec![]));
             for (p, q) in pair_levels(Some(&ladder)) {
                 if let Ok(d) = Dec::parse(&q) {
-                    self.sizes.insert((ticker.clone(), side.to_owned(), p), d);
+                    sizes.insert((side.to_owned(), p), d);
                 }
             }
             fp.insert(format!("{side}_dollars"), ladder);
         }
+        self.sizes.insert(ticker.clone(), sizes);
         Some(normalize_orderbook(&ticker, &Value::Object(fp), seq))
     }
 
@@ -151,14 +153,15 @@ impl KalshiWsBook {
         let side = msg.get("side")?.as_str()?.to_owned();
         let price_str = dec_string(msg.get("price_dollars")?)?;
         let change = Dec::parse(&dec_string(msg.get("delta_fp")?)?).ok()?;
-        let key = (ticker.clone(), side.clone(), price_str.clone());
-        let old = self.sizes.get(&key).copied().unwrap_or(Dec::ZERO);
+        let key = (side.clone(), price_str.clone());
+        let sizes = self.sizes.entry(ticker.clone()).or_default();
+        let old = sizes.get(&key).copied().unwrap_or(Dec::ZERO);
         let mut new_size = old.add(&change);
         if !new_size.is_positive() {
             new_size = Dec::ZERO;
-            self.sizes.remove(&key);
+            sizes.remove(&key);
         } else {
-            self.sizes.insert(key, new_size);
+            sizes.insert(key, new_size);
         }
         let price = Dec::parse(&price_str).ok()?;
         let (yes_side, yes_price) = if side == "yes" {
@@ -184,17 +187,40 @@ impl KalshiWsBook {
 pub struct KalshiCatalog {
     pub client: reqwest::Client,
     pub base: String,
+    /// Signs every request when there is a key. Unsigned requests draw on a
+    /// public budget this host does not have to itself: on 2026-12-12 it
+    /// refused 7 of 10 status batches a second apart, and 18 of 18 signed ones
+    /// were answered.
+    pub signer: Option<Arc<KalshiSigner>>,
 }
 
 impl KalshiCatalog {
-    pub fn new() -> Self {
+    pub fn new(signer: Option<Arc<KalshiSigner>>) -> Self {
         Self {
             client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
+                // Under the 10s after which a feed counts as stale: the sweep
+                // and the gap handler ask from inside the WS read loop.
+                .timeout(Duration::from_secs(5))
                 .build()
                 .expect("reqwest client"),
             base: REST_BASE.to_owned(),
+            signer,
         }
+    }
+
+    async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+        let mut req = self.client.get(format!("{}{path}", self.base)).query(query).build()?;
+        if let Some(signer) = &self.signer {
+            let signed_path = req.url().path().to_owned();
+            for (k, v) in signer.headers("GET", &signed_path) {
+                req.headers_mut()
+                    .insert(reqwest::header::HeaderName::from_bytes(k.as_bytes())?, v.parse()?);
+            }
+        }
+        // Without the URL: a slice's names 100 tickers.
+        async { self.client.execute(req).await?.error_for_status()?.json().await }
+            .await
+            .map_err(|e: reqwest::Error| e.without_url().into())
     }
 
     /// Raw `orderbook_fp` ladders. Deliberately NOT a ready-made `TapeEvent`:
@@ -203,15 +229,24 @@ impl KalshiCatalog {
     /// `KalshiWsBook` about it is the whole defect. Each caller now says what
     /// the snapshot means for its own state.
     pub async fn orderbook_fp(&self, ticker: &str) -> Result<Value> {
-        let r = self
-            .client
-            .get(format!("{}/markets/{ticker}/orderbook", self.base))
-            .query(&[("depth", "0")])
-            .send()
-            .await?
-            .error_for_status()?;
-        let v: Value = r.json().await?;
+        let v = self.get(&format!("/markets/{ticker}/orderbook"), &[("depth", "0")]).await?;
         Ok(v.get("orderbook_fp").cloned().unwrap_or(Value::Object(Default::default())))
+    }
+
+    /// The same ladders for up to `RESNAP_BATCH` tickers, as (ticker, ladders).
+    /// The venue charges it what it charges for one book.
+    pub async fn orderbooks_fp(&self, tickers: &[&String]) -> Result<Vec<(String, Value)>> {
+        let query: Vec<(&str, &str)> = tickers.iter().map(|t| ("tickers", t.as_str())).collect();
+        let mut v = self.get("/markets/orderbooks", &query).await?;
+        let Some(Value::Array(books)) = v.get_mut("orderbooks").map(Value::take) else {
+            anyhow::bail!("no orderbooks in the answer");
+        };
+        Ok(books
+            .into_iter()
+            .filter_map(|mut b| {
+                Some((b.get("ticker")?.as_str()?.to_owned(), b.get_mut("orderbook_fp")?.take()))
+            })
+            .collect())
     }
 
     /// Every ticker's status, in batches of 50 (for universe eviction).
@@ -220,16 +255,9 @@ impl KalshiCatalog {
     /// abort the whole call, and the caller dropped the error, so a poll could
     /// fail for hours without a line saying so.
     ///
-    /// Paced, because back to back they are rate-limited: the first poll that
-    /// logged its failures (11-05 14:09) had 5 of its 7 requests answer 429,
-    /// sharing the public budget with the integrity sweep's own requests.
-    ///
-    /// Pacing alone did not hold: the first paced poll (11-05 20:42) still had
-    /// 8 of its 15 requests answer 429, and an integrity-sweep slice drew 429s
-    /// in the same few seconds. So a failed batch is asked again after 5s and
-    /// then 15s. The sweep runs every 30s, so the two re-asks fall at different
-    /// points in its cycle. The poll runs every 30 minutes and nothing waits on
-    /// it, so the extra delay costs nothing.
+    /// Paced, and a failed batch is asked again after 5s and then 15s: each
+    /// costs five times an ordinary request. The poll runs every 30 minutes and
+    /// nothing waits on it, so the delay costs nothing.
     pub async fn statuses(&self, tickers: &[String]) -> StatusPoll {
         self.statuses_retrying(tickers, &STATUS_BATCH_RETRY_WAITS).await
     }
@@ -260,16 +288,14 @@ impl KalshiCatalog {
     }
 
     async fn status_batch(&self, chunk: &[String]) -> Result<HashMap<String, String>> {
-        let r = self
-            .client
-            .get(format!("{}/markets", self.base))
-            .query(&[("tickers", chunk.join(","))])
-            .send()
-            .await?
-            .error_for_status()?;
-        let v: Value = r.json().await?;
+        let v = self.get("/markets", &[("tickers", &chunk.join(","))]).await?;
+        // An answer without the list says nothing about these tickers, and one
+        // missing from the list is evicted.
+        let Some(markets) = v.get("markets").and_then(Value::as_array) else {
+            anyhow::bail!("no markets in the answer");
+        };
         let mut out = HashMap::new();
-        for m in v.get("markets").and_then(Value::as_array).unwrap_or(&vec![]) {
+        for m in markets {
             if let (Some(t), Some(s)) =
                 (m.get("ticker").and_then(Value::as_str), m.get("status").and_then(Value::as_str))
             {
@@ -328,59 +354,24 @@ fn ws_subscribe_frame(tickers: &[String]) -> String {
         .to_string()
 }
 
-/// How long a Kalshi book may go without a REST refresh, and in how many
-/// slices that refresh is spread.
+/// The integrity sweep: every `RESNAP_TICK_S`, one REST request refreshes the
+/// next `RESNAP_BATCH` books, the most the venue answers at once. It heals what
+/// the gap handler cannot see, a change lost without a per-market desync. The
+/// WS has no working equivalent: `action: get_snapshot` produced no snapshots.
 ///
-/// The periodic resnapshot used to ask the WS for `action: get_snapshot` over
-/// every sid at once. That call does not work — the gap handler below moved off
-/// it in 2026-07-20 and says so in its own comment, "the WS get_snapshot path
-/// produced zero snapshots in practice" — so the periodic has been a no-op ever
-/// since, and Kalshi books were healed only when a gap happened to be detected.
-/// Measured on both recorders 2026-07-29: median book age 292s, p90 2,293s,
-/// 49% of books past the 300s this interval claims to guarantee, one at 74,082s.
-///
-/// It sweeps by REST now, the same call the gap handler uses. Doing all 191
-/// tickers in one burst would block the WS read for ~19s, so the universe is
-/// covered a slice at a time: every `RESNAP_TICK_S` a twentieth of it is
-/// refreshed, which keeps the blocking window short while still bounding every
-/// book's age at `RESNAP_FULL_S` (up to `RESNAP_CHUNKS * RESNAP_MAX_BATCH`
-/// tickers; past that the bound grows with the universe). Same reasoning as pacing the broadcaster's
-/// rebroadcast — a periodic burst sized like the whole universe is a burst that
-/// hurts.
-///
-/// The slice is held at the size it was measured at, not sized to the bound.
-/// At 300s in ten slices a 333-ticker universe sent 34 requests back to back
-/// every 30s, the WS unread while they ran, and about 1.6% of them failed (379
-/// of ~23,600 on 2026-11-05 after the 13:39 ET restart). The 11-05 census takes
-/// the universe to 717 tickers: 72 a slice at that shape, twice the request
-/// rate on the public budget the status poll shares and twice as long with the
-/// socket unread. Nothing measured says 72 would fail more, so twenty slices
-/// over 600s keep both where they were measured. The backstop bound doubles;
-/// WS deltas and the gap handler's own REST resnapshot keep a book live
-/// between sweeps.
-const RESNAP_FULL_S: u64 = 600;
-const RESNAP_CHUNKS: usize = 20;
-const RESNAP_TICK_S: u64 = RESNAP_FULL_S / RESNAP_CHUNKS as u64;
-/// The slice size of an 822-ticker universe, the largest measured. Past
-/// `RESNAP_CHUNKS` times this, a full cycle takes longer than `RESNAP_FULL_S`
-/// rather than sending more requests per tick.
-const RESNAP_MAX_BATCH: usize = 42;
+/// The WS is not read while the request is out, and a change that reaches the
+/// venue's answer first is then applied a second time on top of it. One request
+/// keeps that window to a round trip, where asking book by book held it open
+/// for the whole slice.
+const RESNAP_BATCH: usize = 100;
+/// 2,700 tickers are covered in nine minutes.
+const RESNAP_TICK_S: u64 = 20;
 
-/// How many tickers one resnapshot tick refreshes. Rounds UP, so `RESNAP_CHUNKS`
-/// ticks cover a universe below the cap rather than leaving a remainder that
-/// never gets swept; above it the cursor carries on into further ticks.
-fn resnap_batch(total: usize, chunks: usize) -> usize {
-    if total == 0 {
-        return 0;
-    }
-    total.div_ceil(chunks.max(1)).min(RESNAP_MAX_BATCH)
-}
-
-/// One slice of the integrity sweep: `resnap_batch` tickers from `cursor`,
+/// One slice of the integrity sweep: `RESNAP_BATCH` tickers from `cursor`,
 /// refreshed THROUGH `book` (see `on_rest_snapshot`). Returns how far to
 /// advance the cursor — the FULL slice width, skipped tickers included, so a
 /// closed market cannot shift the sweep's phase and cost the universe the
-/// coverage guarantee `a_full_cycle_refreshes_every_ticker` pins.
+/// coverage guarantee `the_sweep_reaches_every_ticker` pins.
 ///
 /// It walks the ticker list built at STARTUP, which is why it has to ask which
 /// of those markets is still live. `main`'s universe maintainer evicts the
@@ -397,40 +388,38 @@ async fn resnap_slice(
     tickers: &[String],
     cursor: usize,
 ) -> usize {
-    let batch = resnap_batch(tickers.len(), RESNAP_CHUNKS);
-    let (mut tried, mut failed) = (0usize, 0usize);
-    let mut first: Option<String> = None;
-    for i in 0..batch {
-        let t = &tickers[(cursor + i) % tickers.len()];
-        if core.is_evicted(Venue::Kalshi, t) {
-            continue;
-        }
-        tried += 1;
-        let s = mseq.next(t);
-        match catalog.orderbook_fp(t).await {
-            Ok(fp) => {
-                if let Some(snap) = book.on_rest_snapshot(t, &fp, s) {
+    let width = RESNAP_BATCH.min(tickers.len());
+    let due: Vec<&String> = (0..width)
+        .map(|i| &tickers[(cursor + i) % tickers.len()])
+        .filter(|t| !core.is_evicted(Venue::Kalshi, t))
+        .collect();
+    if due.is_empty() {
+        return width;
+    }
+    let (refreshed, why) = match catalog.orderbooks_fp(&due).await {
+        Ok(books) => {
+            for (t, fp) in &books {
+                let s = mseq.next(t);
+                if let Some(snap) = book.on_rest_snapshot(t, fp, s) {
                     core.on_event(&snap);
                 }
             }
-            Err(e) => {
-                failed += 1;
-                first.get_or_insert_with(|| format!("{e:#}"));
-            }
+            (books.len(), "not in the answer".to_owned())
         }
-    }
+        Err(e) => (0, format!("{e:#}")),
+    };
     // A silent failure here is a book that keeps whatever state it was left in,
-    // which is how one reached 74,082s old against a 300s interval. Counted,
-    // not logged per ticker; the first error says whether it was the budget
-    // (429), a purged market (404) or the network.
-    if failed > 0 {
+    // which is how one reached 74,082s old. The error says whether it was the
+    // budget (429) or the network.
+    if refreshed < due.len() {
         eprintln!(
-            "[kalshi-ws] resnapshot slice: {failed}/{tried} books did NOT refresh — \
-             their age is now unbounded (first: {})",
-            first.unwrap_or_default()
+            "[kalshi-ws] resnapshot slice: {}/{} books did NOT refresh; they wait for the next \
+             cycle ({why})",
+            due.len() - refreshed,
+            due.len()
         );
     }
-    batch
+    width
 }
 
 /// One WS message: wire-seq bookkeeping, then the book or tape update. Returns
@@ -536,7 +525,7 @@ pub async fn ws_task(
     core: Arc<Core>,
     liveness: Arc<Liveness>,
     tickers: Vec<String>,
-    signer: KalshiSigner,
+    signer: Arc<KalshiSigner>,
     catalog: Arc<KalshiCatalog>,
 ) {
     reconnect_forever("kalshi-ws", || ws_session(&core, &liveness, &tickers, &signer, &catalog))
@@ -678,8 +667,8 @@ mod tests {
         out
     }
 
-    /// A local `/markets/{t}/orderbook` that answers every ticker with the same
-    /// book and records the request lines it was sent.
+    /// A local `/markets/orderbooks` that answers every ticker asked for with
+    /// the same book and records the requests it was sent.
     async fn stub_orderbook_endpoint() -> (KalshiCatalog, Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
@@ -693,13 +682,16 @@ mod tests {
                 while let Ok((mut s, _)) = http.accept().await {
                     let asked = asked.clone();
                     tokio::spawn(async move {
-                        let mut buf = [0u8; 2048];
+                        let mut buf = [0u8; 8192];
                         let n = s.read(&mut buf).await.unwrap_or(0);
-                        asked
-                            .lock()
-                            .expect("asked lock")
-                            .push(String::from_utf8_lossy(&buf[..n]).into_owned());
-                        let body = r#"{"orderbook_fp":{"yes_dollars":[["0.4300","697.00"]],"no_dollars":[]}}"#;
+                        let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+                        let books: Vec<Value> = asked_for(&req)
+                            .iter()
+                            .map(|t| json!({"ticker": t, "orderbook_fp":
+                                {"yes_dollars": [["0.4300", "697.00"]], "no_dollars": []}}))
+                            .collect();
+                        asked.lock().expect("asked lock").push(req);
+                        let body = json!({"orderbooks": books}).to_string();
                         let _ = s
                             .write_all(
                                 format!(
@@ -720,8 +712,19 @@ mod tests {
                 .build()
                 .expect("client"),
             base,
+            signer: None,
         };
         (catalog, asked)
+    }
+
+    /// The tickers a recorded `/markets/orderbooks` request names.
+    fn asked_for(req: &str) -> Vec<String> {
+        let line = req.lines().next().unwrap_or("");
+        assert!(line.contains("/markets/orderbooks?"), "{line}");
+        line.split([' ', '?', '&'])
+            .filter_map(|q| q.strip_prefix("tickers="))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// A wire-seq gap must not cost a SECOND delta.
@@ -789,22 +792,14 @@ mod tests {
         core.on_event(&normalize_orderbook("B", &fp, mseq.next("B")));
         core.evict_book(Venue::Kalshi, "B", "status \"settled\"");
 
-        let mut cursor = 0usize;
-        for _ in 0..RESNAP_CHUNKS {
-            let advance =
-                resnap_slice(&core, &mut book, &mut mseq, &catalog, &tickers, cursor).await;
-            assert_eq!(advance, resnap_batch(tickers.len(), RESNAP_CHUNKS));
-            cursor = (cursor + advance) % tickers.len();
-        }
+        let advance = resnap_slice(&core, &mut book, &mut mseq, &catalog, &tickers, 0).await;
+        assert_eq!(advance, 3, "a skipped ticker still counts towards the slice");
         let books = snapshot_lines(&core).join("");
         assert!(
             !books.contains(r#""market_id":"B""#),
             "the sweep resurrected an evicted book: {books}"
         );
-        assert!(
-            !asked.lock().expect("asked lock").iter().any(|r| r.contains("/markets/B/")),
-            "the sweep asked the venue for an evicted ticker"
-        );
+        assert_eq!(asked_for(&asked.lock().expect("asked lock")[0]), ["A", "C"]);
         // ...and it is still a sweep: the live tickers were refreshed.
         for t in ["A", "C"] {
             assert!(books.contains(&format!(r#""market_id":"{t}""#)), "{t} was never swept");
@@ -816,7 +811,7 @@ mod tests {
     ///
     /// Leaving the sweep is the expensive half of eviction: the only heal left
     /// to a market outside it is the resnapshot a `NotSynced` delta triggers,
-    /// so its bound stretches from `RESNAP_FULL_S` to the universe poll's 1800s. The
+    /// so its bound stretches from one sweep to the universe poll's 1800s. The
     /// predicate that evicts is a whitelist of live spellings, and Kalshi's
     /// vocabulary is wider than the states that are terminal — `inactive`
     /// appears in this repo's captured catalog on a market whose close time is
@@ -841,10 +836,7 @@ mod tests {
             snapshot_lines(&core).iter().any(|l| l.contains(r#""market_id":"B""#)),
             "a market the venue calls live again never rejoined the sweep"
         );
-        assert!(
-            asked.lock().expect("asked lock").iter().any(|r| r.contains("/markets/B/")),
-            "the sweep never asked the venue for the restored ticker"
-        );
+        assert_eq!(asked.lock().expect("asked lock").len(), 1, "a slice with nothing due asks for nothing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -890,7 +882,8 @@ mod tests {
             .collect();
         let body = json!({"markets": markets, "cursor": ""}).to_string();
 
-        // FAIL's batch answers 429 every time; the first batch answers 429 once.
+        // FAIL's batch answers 429, then twice without a list of markets; the
+        // first batch answers 429 once.
         let (fail_asks, first_asks) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let http = TcpListener::bind("127.0.0.1:0").await.expect("bind http");
         let base = format!("http://{}", http.local_addr().expect("http addr"));
@@ -903,12 +896,12 @@ mod tests {
                     let mut buf = [0u8; 4096];
                     let n = s.read(&mut buf).await.unwrap_or(0);
                     let req = String::from_utf8_lossy(&buf[..n]);
-                    let throttled = if req.contains("FAIL") {
-                        fail_seen.fetch_add(1, Ordering::SeqCst);
-                        true
+                    let (seen, body) = if req.contains("FAIL") {
+                        (&fail_seen, r#"{"error":{"code":"unavailable"}}"#)
                     } else {
-                        first_seen.fetch_add(1, Ordering::SeqCst) == 0
+                        (&first_seen, body.as_str())
                     };
+                    let throttled = seen.fetch_add(1, Ordering::SeqCst) == 0;
                     let resp = if throttled {
                         "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
                     } else {
@@ -925,6 +918,7 @@ mod tests {
         let catalog = KalshiCatalog {
             client: reqwest::Client::builder().timeout(Duration::from_secs(5)).build().expect("client"),
             base,
+            signer: None,
         };
 
         let poll = catalog.statuses_retrying(&tickers, &[Duration::from_millis(1); 2]).await;
@@ -1040,33 +1034,93 @@ mod tests {
         }
     }
 
-    /// One full cycle must touch EVERY ticker, remainder included.
-    ///
-    /// The point of slicing the sweep is to bound each book's age at
-    /// `RESNAP_FULL_S`. That guarantee only holds if `RESNAP_CHUNKS` ticks
-    /// cover the universe — a batch that rounds DOWN leaves a tail that is
-    /// never swept, which is the same "healed only by luck" state this change
-    /// exists to end. 191 tickers over 10 chunks is 20 per tick, not 19.
-    #[test]
-    fn a_full_cycle_refreshes_every_ticker() {
-        for total in [1usize, 7, 10, 11, 191, 822] {
-            let batch = resnap_batch(total, RESNAP_CHUNKS);
-            let mut seen = vec![false; total];
-            let mut cursor = 0usize;
-            for _ in 0..RESNAP_CHUNKS {
-                for i in 0..batch {
-                    seen[(cursor + i) % total] = true;
-                }
-                cursor = (cursor + batch) % total;
-            }
-            assert!(
-                seen.iter().all(|s| *s),
-                "total={total} batch={batch}: {} ticker(s) never swept in a full cycle",
-                seen.iter().filter(|s| !**s).count()
-            );
+    /// Every ticker is reached, remainder included, at no more than the venue's
+    /// 100 a request.
+    #[tokio::test]
+    async fn the_sweep_reaches_every_ticker() {
+        let (catalog, asked) = stub_orderbook_endpoint().await;
+        let (core, dir) = test_core("sweep");
+        let tickers: Vec<String> = (0..250).map(|i| format!("T{i:03}")).collect();
+        let (mut book, mut mseq, mut cursor) = (KalshiWsBook::default(), SeqCounter::default(), 0);
+        for _ in 0..3 {
+            cursor += resnap_slice(&core, &mut book, &mut mseq, &catalog, &tickers, cursor).await;
+            cursor %= tickers.len();
         }
-        assert_eq!(resnap_batch(191, 10), 20, "must round up, not down");
-        assert_eq!(resnap_batch(0, 10), 0, "an empty universe asks for nothing");
+        assert_eq!(snapshot_lines(&core).len(), 250);
+        assert_eq!(cursor, 50, "the next cycle carries on where this one stopped");
+        for r in asked.lock().expect("asked lock").iter() {
+            assert_eq!(asked_for(r).len(), 100);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn delta(ticker: &str, seq: i64, change: &str) -> Value {
+        json!({"type": "orderbook_delta", "sid": 1, "seq": seq,
+               "msg": {"market_ticker": ticker, "side": "yes",
+                       "price_dollars": "0.4300", "delta_fp": change}})
+    }
+
+    /// The sweep heals the running totals and not only the published book: the
+    /// change after it lands on the venue's 697, not on the stale 650.
+    #[tokio::test]
+    async fn a_change_after_the_sweep_lands_on_what_the_sweep_read() {
+        let (catalog, _) = stub_orderbook_endpoint().await;
+        let (core, dir) = test_core("heal");
+        let (mut book, mut mseq) = (KalshiWsBook::default(), SeqCounter::default());
+        let fp = json!({"yes_dollars": [["0.4300", "650.00"]], "no_dollars": []});
+        core.on_event(&book.on_rest_snapshot("A", &fp, mseq.next("A")).expect("snapshot"));
+        resnap_slice(&core, &mut book, &mut mseq, &catalog, &["A".to_owned()], 0).await;
+        on_ws_message(&core, &mut book, &mut HashMap::new(), &mut mseq, &delta("A", 1, "-97.00"));
+        let books = snapshot_lines(&core).join("");
+        assert!(books.contains("600.00"), "{books}");
+        assert_eq!(core.gap_count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refused slice leaves its books as they were, does not hold up the rest
+    /// of the sweep, and leaves no hole in the sequence for the next change.
+    #[tokio::test]
+    async fn a_refused_slice_changes_no_book_and_moves_on() {
+        let (core, dir) = test_core("refused");
+        let tickers: Vec<String> = vec!["A".to_owned()];
+        let (mut book, mut mseq) = (KalshiWsBook::default(), SeqCounter::default());
+        let fp = json!({"yes_dollars": [["0.4300", "697.00"]], "no_dollars": []});
+        core.on_event(&book.on_rest_snapshot("A", &fp, mseq.next("A")).expect("snapshot"));
+        let mut catalog = KalshiCatalog::new(None);
+        catalog.base = "http://127.0.0.1:1".into();
+        let advance = resnap_slice(&core, &mut book, &mut mseq, &catalog, &tickers, 0).await;
+        assert_eq!(advance, 1);
+        assert!(snapshot_lines(&core).join("").contains("697.00"));
+        on_ws_message(&core, &mut book, &mut HashMap::new(), &mut mseq, &delta("A", 1, "-97.00"));
+        let books = snapshot_lines(&core).join("");
+        assert!(books.contains("600.00"), "{books}");
+        assert_eq!(core.gap_count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The signature covers the path as sent, without the query.
+    #[tokio::test]
+    async fn a_request_is_signed_when_there_is_a_key() {
+        use rsa::pkcs8::EncodePrivateKey;
+        use rsa::signature::Verifier;
+        let (mut catalog, asked) = stub_orderbook_endpoint().await;
+        let key = rsa::RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 2048).expect("key");
+        let pem = key.to_pkcs8_pem(Default::default()).expect("pem");
+        catalog.base += "/trade-api/v2";
+        catalog.signer = Some(Arc::new(KalshiSigner::new("kid".into(), pem.as_bytes()).expect("signer")));
+        catalog.orderbooks_fp(&[&"A".to_owned()]).await.expect("answered");
+        let req = asked.lock().expect("asked lock")[0].clone();
+        let header = |name: &str| {
+            let line = req.lines().find(|l| l.to_lowercase().starts_with(name)).expect("header");
+            line.split_once(": ").expect("value").1.to_owned()
+        };
+        assert_eq!(header("kalshi-access-key"), "kid");
+        let sig = base64::Engine::decode(
+            &base64::engine::general_purpose::STANDARD, header("kalshi-access-signature")).expect("b64");
+        let msg = format!("{}GET/trade-api/v2/markets/orderbooks", header("kalshi-access-timestamp"));
+        rsa::pss::VerifyingKey::<sha2::Sha256>::new(key.to_public_key())
+            .verify(msg.as_bytes(), &rsa::pss::Signature::try_from(sig.as_slice()).expect("sig"))
+            .expect("signature covers timestamp + GET + path");
     }
 
     /// Ticket #58 landed on PM-US, but the hole was in the helper all three
@@ -1084,28 +1138,5 @@ mod tests {
             normalize_ws_trade(&msg, 1).is_none(),
             "a trade whose count is not a decimal must not reach the tape at all"
         );
-    }
-
-    /// The slice runs inline in the WS read loop and draws on the public REST
-    /// budget, so a larger universe takes longer to cover and never asks harder.
-    #[test]
-    fn a_slice_never_grows_past_the_measured_size() {
-        assert_eq!(resnap_batch(822, RESNAP_CHUNKS), 42);
-        assert_eq!(resnap_batch(1850, RESNAP_CHUNKS), RESNAP_MAX_BATCH);
-        let (total, batch) = (1850usize, resnap_batch(1850, RESNAP_CHUNKS));
-        let mut seen = vec![false; total];
-        for i in 0..total.div_ceil(batch) * batch {
-            seen[i % total] = true;
-        }
-        assert!(seen.iter().all(|s| *s), "every ticker is still reached");
-    }
-
-    /// The blocking window is what makes this safe to run inline in the WS read
-    /// loop: one slice, not the whole universe.
-    #[test]
-    fn a_slice_is_a_small_fraction_of_the_universe() {
-        let batch = resnap_batch(191, RESNAP_CHUNKS);
-        assert!(batch <= 191 / 5, "a slice of {batch} is too much to block the reader on");
-        assert_eq!(RESNAP_TICK_S * RESNAP_CHUNKS as u64, RESNAP_FULL_S);
     }
 }

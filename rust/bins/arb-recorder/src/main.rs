@@ -197,7 +197,6 @@ async fn main() -> Result<()> {
         });
     }
 
-    let kalshi_catalog = Arc::new(kalshi::KalshiCatalog::new());
     let pmus_catalog = Arc::new(pmus::PmusCatalog::new());
     let clob = Arc::new(pmintl::ClobRest::new());
 
@@ -284,9 +283,13 @@ async fn main() -> Result<()> {
     } else {
         config::load_credential(&format!("kalshi_recorder{infix}_private_key.pem"))
     };
-    match (rec_key_id, rec_key_pem) {
-        (Some(kid), Some(pem)) => {
-            let signer = sign::KalshiSigner::new(kid, &pem)?;
+    let signer = match (rec_key_id, rec_key_pem) {
+        (Some(kid), Some(pem)) => Some(Arc::new(sign::KalshiSigner::new(kid, &pem)?)),
+        _ => None,
+    };
+    let kalshi_catalog = Arc::new(kalshi::KalshiCatalog::new(signer.clone()));
+    match signer {
+        Some(signer) => {
             println!("kalshi: real-time WS (read-only key)");
             tasks.push(tokio::spawn(kalshi::ws_task(
                 core.clone(),
@@ -296,7 +299,7 @@ async fn main() -> Result<()> {
                 kalshi_catalog.clone(),
             )));
         }
-        _ => {
+        None => {
             println!("kalshi: REST polling (no recorder credentials)");
             tasks.push(tokio::spawn(kalshi::poll_task(
                 core.clone(),
