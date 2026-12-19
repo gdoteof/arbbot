@@ -7,6 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 const EXECUTABLE_MARK_MAX_AGE_S: u64 = 180;
 /// `arb-trader`'s own limit on its lot marks (`taketake::MAX_MARKS_AGE_S`).
 const LOT_MARKS_MAX_AGE_S: u64 = 900;
+/// How old the recorder's newest health line may be before the recorder itself
+/// counts as down: the engine's limit (`engine::feed_health` in arb-trader).
+const HEALTH_MAX_AGE_S: f64 = 30.;
 /// A leg, or what is left of one after matching, under this many contracts is
 /// dust: listed, never matched and never shown as exposure.
 const DUST_CONTRACTS: f64 = 1.;
@@ -39,11 +42,34 @@ struct Lots {
     resolves_estimated: bool,
 }
 
-/// `data/exec/marks.json` by relationship, and when the trader wrote it.
+/// `data/exec/marks.json` by relationship, when the trader wrote it, how many
+/// open lots it could give no cost basis and so left out, and why its books
+/// cannot be assumed current, if they cannot.
 #[derive(Default)]
 struct LotMarks {
     lots: BTreeMap<String, Lots>,
     at: Option<u64>,
+    unpriced: u64,
+    feeds_down: Option<String>,
+}
+
+/// The engine's own feed-health evidence, read as the engine reads it: the
+/// recorder's newest health line must be recent and must say both order
+/// venues' sockets are live, and a feed it does not name is not a live one.
+/// Lot marks are priced off books of any age, so this is all that tells a
+/// quiet book from a frozen one.
+fn feeds_down(newest: Option<&Value>, now: u64) -> Option<String> {
+    let Some((line, ts)) = newest.and_then(|line| Some((line, line["ts"].as_f64()?))) else {
+        return Some("the recorder's health file is unreadable".into());
+    };
+    let age = now as f64 - ts;
+    if age > HEALTH_MAX_AGE_S {
+        return Some(format!("the recorder has been silent for {age:.0}s"));
+    }
+    ["kalshi-ws", "polymarket_us-ws"]
+        .into_iter()
+        .find(|feed| line["stale"][feed] != false)
+        .map(|feed| format!("the recorder reports {feed} stale"))
 }
 
 fn lot_marks(doc: &Value, at: Option<u64>) -> LotMarks {
@@ -75,7 +101,8 @@ fn lot_marks(doc: &Value, at: Option<u64>) -> LotMarks {
             l.resolves_estimated = p["resolves_estimated"] == true;
         }
     }
-    LotMarks { lots, at }
+    let unpriced = doc["totals"]["unpriced_positions"].as_u64().unwrap_or(0);
+    LotMarks { lots, at, unpriced, feeds_down: None }
 }
 
 fn label(rel: &arb_registry::Relationship) -> &str {
@@ -90,11 +117,13 @@ fn label(rel: &arb_registry::Relationship) -> &str {
 /// is left unmatched, and dust.
 ///
 /// A relationship's two legs match when they point opposite ways, for the
-/// smaller of the two quantities; the rest of the larger leg is unmatched. A
+/// smaller of the two quantities; the rest of the larger leg is unmatched, and
+/// a leg under one contract matches nothing. A
 /// matched row takes its cost, payout and liquidation value from the trader's
 /// lot marks, per contract, on the quantity the venues hold. The value now
-/// needs every lot priced and the marks fresh. A lot the venues do not match is
-/// listed under `ledger_only` and counted nowhere.
+/// needs every lot priced, the marks fresh and the feeds they were priced off
+/// live. A lot the venues do not match is listed under `ledger_only` and
+/// counted nowhere.
 fn position_map(
     snapshot: &Value,
     registry: Option<&Registry>,
@@ -120,9 +149,10 @@ fn position_map(
             }
         }
     }
-    let marks_fresh = marks
-        .at
-        .is_some_and(|at| at <= now && now - at <= LOT_MARKS_MAX_AGE_S);
+    let marks_fresh = marks.feeds_down.is_none()
+        && marks
+            .at
+            .is_some_and(|at| at <= now && now - at <= LOT_MARKS_MAX_AGE_S);
     let side = |qty: f64| if qty > 0. { "YES" } else { "NO" };
     // `qty` contracts of one venue leg, with that share of the leg's value.
     let part = |rel: Option<(&str, &str)>, venue: &str, market: &str, held: (f64, &Value), qty: f64| {
@@ -141,7 +171,14 @@ fn position_map(
     };
 
     let (mut matched, mut unmatched, mut dust) = (Vec::new(), Vec::new(), Vec::new());
-    let mut claimed = BTreeSet::new();
+    // The contracts of each holding no match has taken yet, and the first
+    // relationship to name it: a market two relationships share is matched
+    // and listed once.
+    let mut left: BTreeMap<(&str, String), f64> = holdings
+        .iter()
+        .map(|(key, (qty, _))| (key.clone(), qty.abs()))
+        .collect();
+    let mut claimed: BTreeMap<(&str, String), (&str, &str)> = BTreeMap::new();
     let mut matched_rels = BTreeSet::new();
     for rel in registry.into_iter().flat_map(|r| &r.relationships) {
         let market = |venue: &str| {
@@ -153,63 +190,54 @@ fn position_map(
         let (Some(km), Some(pm)) = (market("kalshi"), market("polymarket_us")) else {
             continue;
         };
-        let legs = [("kalshi", km), ("polymarket_us", pm)]
-            .map(|(venue, m)| (venue, m, holdings.get(&(venue, m.to_string())).copied()));
-        if legs.iter().all(|(_, _, held)| held.is_none()) {
+        let legs = [("kalshi", km.to_string()), ("polymarket_us", pm.to_string())];
+        for leg in legs.iter().filter(|leg| holdings.contains_key(leg)) {
+            claimed
+                .entry(leg.clone())
+                .or_insert((rel.id.as_str(), label(rel)));
+        }
+        let (Some((k, _)), Some((p, _))) = (holdings.get(&legs[0]), holdings.get(&legs[1])) else {
+            continue;
+        };
+        let qty = left[&legs[0]].min(left[&legs[1]]);
+        if k.signum() == p.signum() || qty < DUST_CONTRACTS {
             continue;
         }
-        for (venue, m, _) in legs.iter().filter(|(_, _, held)| held.is_some()) {
-            claimed.insert((*venue, m.to_string()));
-        }
-        let live = |leg: usize| legs[leg].2.map(|(q, _)| q).filter(|q| q.abs() >= DUST_CONTRACTS);
-        let qty = match (live(0), live(1)) {
-            (Some(k), Some(p)) if k.signum() != p.signum() => k.abs().min(p.abs()),
-            _ => 0.,
-        };
-        let id = Some((rel.id.as_str(), label(rel)));
-        if let (true, Some((k, _)), Some((p, _))) = (qty > 0., legs[0].2, legs[1].2) {
-            let lots = marks.lots.get(&rel.id).filter(|l| l.qty > 0.);
-            let on_held = |total: f64, l: &Lots| total / l.qty * qty;
-            let par = lots.map(|l| on_held(l.cost + l.locked, l));
-            let value_now = lots
-                .filter(|l| marks_fresh && l.priced == l.count)
-                .map(|l| on_held(l.liq, l));
-            matched.push(json!({
-                "relationship_id": rel.id, "label": label(rel), "qty": qty,
-                "kalshi": {"market": km, "side": side(k)},
-                "polymarket_us": {"market": pm, "side": side(p)},
-                "lots": lots.map(|l| json!({"count": l.count, "priced": l.priced, "qty": l.qty})),
-                "resolves_by": lots.and_then(|l| l.resolves_by.as_deref()),
-                "resolves_estimated": lots.is_some_and(|l| l.resolves_estimated),
-                "paid_usd": lots.map(|l| on_held(l.cost, l)),
-                "par_usd": par,
-                "now_usd": value_now,
-                "carry_left_usd": par.zip(value_now).map(|(par, v)| par - v),
-                "apr_pct": lots
-                    .filter(|l| marks_fresh && l.apr_lots == l.count && l.liq > 0.)
-                    .map(|l| l.apr_by_liq / l.liq),
-            }));
-            matched_rels.insert(rel.id.as_str());
-        }
-        for (venue, m, held) in legs {
-            let Some(held) = held else { continue };
-            let size = held.0.abs();
-            let rest = size - if size >= DUST_CONTRACTS { qty } else { 0. };
-            if rest >= DUST_CONTRACTS {
-                unmatched.push(part(id, venue, m, held, rest));
-            } else if rest > QTY_EPSILON {
-                dust.push(part(id, venue, m, held, rest));
+        for leg in &legs {
+            if let Some(left) = left.get_mut(leg) {
+                *left -= qty;
             }
         }
+        let lots = marks.lots.get(&rel.id).filter(|l| l.qty > 0.);
+        let on_held = |total: f64, l: &Lots| total / l.qty * qty;
+        let par = lots.map(|l| on_held(l.cost + l.locked, l));
+        let value_now = lots
+            .filter(|l| marks_fresh && l.priced == l.count)
+            .map(|l| on_held(l.liq, l));
+        matched.push(json!({
+            "relationship_id": rel.id, "label": label(rel), "qty": qty,
+            "veto": rel.veto(),
+            "kalshi": {"market": km, "side": side(*k)},
+            "polymarket_us": {"market": pm, "side": side(*p)},
+            "lots": lots.map(|l| json!({"count": l.count, "priced": l.priced, "qty": l.qty})),
+            "resolves_by": lots.and_then(|l| l.resolves_by.as_deref()),
+            "resolves_estimated": lots.is_some_and(|l| l.resolves_estimated),
+            "paid_usd": lots.map(|l| on_held(l.cost, l)),
+            "par_usd": par,
+            "now_usd": value_now,
+            "carry_left_usd": par.zip(value_now).map(|(par, v)| par - v),
+            "apr_pct": lots
+                .filter(|l| marks_fresh && l.apr_lots == l.count && l.liq > 0.)
+                .map(|l| l.apr_by_liq / l.liq),
+        }));
+        matched_rels.insert(rel.id.as_str());
     }
-    for ((venue, market), held) in &holdings {
-        if claimed.contains(&(*venue, market.clone())) {
-            continue;
-        }
-        let row = part(None, venue, market, *held, held.0.abs());
-        if held.0.abs() >= DUST_CONTRACTS {
+    for (key, held) in &holdings {
+        let rest = left[key];
+        let row = part(claimed.get(key).copied(), key.0, &key.1, *held, rest);
+        if rest >= DUST_CONTRACTS {
             unmatched.push(row);
-        } else {
+        } else if rest > QTY_EPSILON {
             dust.push(row);
         }
     }
@@ -241,7 +269,10 @@ fn position_map(
         "matched": matched, "unmatched": unmatched, "dust": dust,
         "ledger_only": ledger_only, "unreadable": unreadable,
         "dust_below_contracts": DUST_CONTRACTS,
-        "lot_marks": {"at": marks.at, "max_age_s": LOT_MARKS_MAX_AGE_S},
+        "lot_marks": {
+            "at": marks.at, "max_age_s": LOT_MARKS_MAX_AGE_S,
+            "feeds_down": marks.feeds_down, "unpriced_positions": marks.unpriced,
+        },
     })
 }
 
@@ -377,7 +408,7 @@ pub fn json(a: &Args) -> String {
             .ok()
             .is_some_and(|b| String::from_utf8_lossy(&b).contains("arb-trader"))
     });
-    let registry = Registry::load(&a.registry).ok();
+    let registry = Registry::load(&a.registry);
     let now = arb_core::clock::now_secs();
     let marks_path = format!("{}/exec/marks.json", a.data_dir);
     let marks = std::fs::read_to_string(&marks_path)
@@ -385,10 +416,15 @@ pub fn json(a: &Args) -> String {
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .map(|doc| {
             let at = super::age_secs(&marks_path).map(|age| now.saturating_sub(age));
-            lot_marks(&doc, at)
+            let health = super::now::tail_json(&format!("{}/health.jsonl", a.data_dir), 4096);
+            LotMarks { feeds_down: feeds_down(health.last(), now), ..lot_marks(&doc, at) }
         })
         .unwrap_or_default();
-    build(snapshot, funding, registry.as_ref(), &marks, now, alive).to_string()
+    let mut v = build(snapshot, funding, registry.as_ref().ok(), &marks, now, alive);
+    if let (Err(e), Some(map)) = (&registry, v.get_mut("position_map")) {
+        map["registry_error"] = json!(e);
+    }
+    v.to_string()
 }
 #[cfg(test)]
 mod tests {
@@ -618,6 +654,65 @@ mod tests {
             assert!(close(&unpriced["paid_usd"], 8.));
             assert!(close(&unpriced["par_usd"], 10.));
         }
+    }
+
+    #[test]
+    fn carry_is_withheld_while_the_feeds_the_marks_were_priced_off_are_not_live() {
+        let live = json!({"ts":100.5,"stale":{"kalshi-ws":false,"polymarket_us-ws":false}});
+        assert_eq!(feeds_down(Some(&live), 110), None);
+        // A feed the recorder does not name is not a live one.
+        let quiet = json!({"ts":100.5,"stale":{"kalshi-ws":false,"polymarket_us-ws":true}});
+        let unnamed = json!({"ts":100.5,"stale":{"polymarket_us-ws":false}});
+        assert_eq!(feeds_down(Some(&quiet), 110).unwrap(), "the recorder reports polymarket_us-ws stale");
+        assert_eq!(feeds_down(Some(&unnamed), 110).unwrap(), "the recorder reports kalshi-ws stale");
+        assert_eq!(feeds_down(Some(&live), 131).unwrap(), "the recorder has been silent for 30s");
+        assert_eq!(feeds_down(Some(&live), 130), None);
+        for unreadable in [None, Some(&json!({"stale":{}}))] {
+            assert_eq!(feeds_down(unreadable, 110).unwrap(), "the recorder's health file is unreadable");
+        }
+
+        let mut s = snapshot();
+        holdings(&mut s, json!([{"market":"K", "quantity":"10"}]), json!([{"market":"P", "quantity":"-10"}]));
+        let registry = registry("feeds", &[("xvus-test-outcome", "K", "P")]);
+        let doc = json!({"totals":{"unpriced_positions":2},"positions":[{"relationship_id":"xvus-test-outcome",
+            "qty":10,"cost_usd":8.0,"locked_profit_usd":2.0,"liq_value_usd":9.0,"forward_hold_apr":80.0}]});
+        let marks = LotMarks { feeds_down: feeds_down(Some(&quiet), 110), ..lot_marks(&doc, Some(100)) };
+        let map = build(s, None, Some(&registry), &marks, 110, true)["position_map"].clone();
+        assert_eq!(map["lot_marks"]["feeds_down"], "the recorder reports polymarket_us-ws stale");
+        assert_eq!(map["lot_marks"]["unpriced_positions"], 2);
+        assert_eq!(map["matched"][0]["now_usd"], Value::Null);
+        assert_eq!(map["matched"][0]["carry_left_usd"], Value::Null);
+        assert_eq!(map["matched"][0]["apr_pct"], Value::Null);
+        assert!(close(&map["matched"][0]["par_usd"], 10.));
+    }
+
+    #[test]
+    fn a_market_two_relationships_share_is_matched_and_listed_once() {
+        let mut s = snapshot();
+        holdings(
+            &mut s,
+            json!([{"market":"K", "quantity":"10"}]),
+            json!([{"market":"PA", "quantity":"-4"}, {"market":"PB", "quantity":"-3"}, {"market":"PC", "quantity":"-9"}]),
+        );
+        let mut registry = registry(
+            "shared",
+            &[("xvus-first", "K", "PA"), ("xvus-second", "K", "PB"), ("xvus-third", "K", "PC")],
+        );
+        registry.relationships[0].verdict = Some("equivalent".into());
+        registry.relationships[1].verdict = Some("rejected".into());
+        let map = build(s, None, Some(&registry), &LotMarks::default(), 110, true)["position_map"].clone();
+        // Each match takes what the one before left of the shared leg: 10 = 4 + 3 + 3.
+        let matched: Vec<_> = map["matched"].as_array().unwrap().iter().map(|m| (m["relationship_id"].as_str().unwrap(), m["qty"].as_f64().unwrap())).collect();
+        assert_eq!(matched, [("xvus-first", 4.), ("xvus-second", 3.), ("xvus-third", 3.)]);
+        // A pair the registry no longer vouches for says so.
+        assert_eq!(map["matched"][0]["veto"], Value::Null);
+        assert_eq!(map["matched"][1]["veto"], "rejected");
+        // The shared leg is used up; only the last pair's other leg is left over.
+        let u = map["unmatched"].as_array().unwrap();
+        assert_eq!(u.len(), 1);
+        assert_eq!((&u[0]["market"], &u[0]["relationship_id"]), (&json!("PC"), &json!("xvus-third")));
+        assert_eq!((&u[0]["qty"], &u[0]["held_qty"]), (&json!(6.), &json!(9.)));
+        assert_eq!(map["dust"], json!([]));
     }
 
     #[test]

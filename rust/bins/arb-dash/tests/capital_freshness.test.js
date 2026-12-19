@@ -42,12 +42,21 @@ test('lot marks expire on the local clock, with the snapshot, and tolerate a slo
   assert.equal(context.lotMarksFresh(books, 1000), false);
   books.position_map.lot_marks.at = null;
   assert.equal(context.lotMarksFresh(books, 1000), false, 'unreadable marks');
+  books.position_map.lot_marks.at = 990;
+  assert.equal(context.lotMarksFresh(books, 1000), true);
+  books.position_map.lot_marks.feeds_down = 'the recorder reports kalshi-ws stale';
+  assert.equal(context.lotMarksFresh(books, 1000), false, 'marks priced off a feed that is not live');
+  books.position_map.lot_marks.feeds_down = null;
   assert.equal(context.lotMarksFresh({...books, producer_alive:false}, 1000), false);
 });
 
 test('capital view re-renders cached age and quote state without a fetch', () => {
   assert.match(html, /snapshot \$\{dur\(capitalAge\(b\)\)\} old/);
   assert.match(html, /const fresh=lotMarksFresh\(b\), marks=pm\.lot_marks/);
+  assert.match(html, /const worth=\(r\)=>fresh\?r\.now_usd:null, left=\(r\)=>fresh\?r\.carry_left_usd:null;/);
+  assert.match(html, /pctf\(fresh\?r\.apr_pct:null\)/);
+  assert.doesNotMatch(html.replace(/fresh\?r\.(now_usd|carry_left_usd):null/g, ''), /\.(now_usd|carry_left_usd)/,
+    'every read of a figure that comes off the books goes through the freshness gate');
   assert.match(html, /u\.mark!=null&&!executableLegFresh\(u\)/);
   assert.match(html, /setInterval\(\(\) => \{ if\(page\(\)==='\/'&&S\.data\.books\) render\(\); \}, 5000\)/);
 });

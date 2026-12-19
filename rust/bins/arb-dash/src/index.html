@@ -108,7 +108,7 @@
   .eq .hit{fill:transparent}
   .eq .dot.profit{fill:var(--accent)} .eq .dot.kalshi{fill:var(--c-kalshi)} .eq .dot.pmus{fill:var(--c-pmus)}
   .eq .end{fill:var(--ink);font-weight:600;font-size:11px}
-  .eq-tip{position:absolute;top:4px;z-index:2;pointer-events:none;min-width:216px;background:var(--raised);
+  .eq-tip{position:absolute;top:4px;z-index:2;pointer-events:none;width:232px;box-sizing:border-box;background:var(--raised);
     border:1px solid var(--line-strong);border-radius:8px;padding:9px 11px;box-shadow:var(--shadow);font-size:12px}
   .eq-tip .when{color:var(--dim);font-size:11px;margin-bottom:5px}
   .eq-tip div.r{display:flex;justify-content:space-between;align-items:baseline;gap:18px;color:var(--dim)}
@@ -1273,6 +1273,9 @@ const TOPIC = {
   // Its own key: this view is about the armed engine's append-only feed.
   '/now':'now',
 };
+/* A need with a stream key of its own is refetched when that key moves, and
+   not when the page's does. */
+const NEED_TOPIC = {equity:'equity'};
 
 const qtyf = (v) => (v===null||v===undefined||!isFinite(Number(v))) ? '—'
   : Number(v).toLocaleString('en-US',{maximumFractionDigits:2});
@@ -1298,7 +1301,7 @@ function executableLegFresh(leg, b=S.data.books, now=Date.now()/1000){
    future; a few seconds of that is not staleness. */
 function lotMarksFresh(b=S.data.books, now=Date.now()/1000){
   const m=b?.position_map?.lot_marks, at=Number(m?.at), max=Number(m?.max_age_s);
-  return capitalFresh(b,now)&&m?.at!=null&&m?.max_age_s!=null
+  return capitalFresh(b,now)&&!m?.feeds_down&&m?.at!=null&&m?.max_age_s!=null
     &&Number.isFinite(at)&&Number.isFinite(max)&&at<=now+5&&now-at<=max;
 }
 function venueSummary(name, a, color, subtitle){
@@ -1357,7 +1360,7 @@ function equityModel(e, ui, W){
   const t0=s.t[i0];
   const total=(i)=>K[i]+P[i], profit=(i)=>total(i)-C[i], main=profitMode?profit:total;
   const L=54, R=profitMode?70:112, T=18, Hm=W<560?170:230, G=34, Hb=56, B=22, Tb=T+Hm+G, H=Tb+Hb+B;
-  const x=(t)=>L+(W-L-R)*(t-t0)/(t1-t0), f1=(v)=>v.toFixed(1);
+  const span=(t1-t0)||1, x=(t)=>L+(W-L-R)*(t-t0)/span, f1=(v)=>v.toFixed(1);
   let lo=Infinity, hi=-Infinity;
   for(let i=i0;i<n;i++){ const v=main(i); if(v<lo) lo=v; if(v>hi) hi=v; }
   if(profitMode){ const pad=(hi-lo)*.08||1; lo-=pad; hi+=pad; } else { lo=0; hi*=1.06; }
@@ -1404,22 +1407,23 @@ function equityModel(e, ui, W){
   const days=(e.days||[]).filter(d=>d.close_at>t0);
   let bhi=0, blo=0;
   for(const d of days){ if(d.change_usd>bhi) bhi=d.change_usd; if(d.change_usd<blo) blo=d.change_usd; }
-  const yb=(v)=>Tb+Hb*(1-(v-blo)/((bhi-blo)||1)), bw=Math.max(1.5, Math.min(24, (W-L-R)*86400/(t1-t0)-2));
+  const yb=(v)=>Tb+Hb*(1-(v-blo)/((bhi-blo)||1)), bw=Math.max(1.5, Math.min(24, (W-L-R)*86400/span-2));
   for(const d of days){
     // Square at the zero line, rounded at the end that carries the value.
     const cx=x((Math.max(d.open_at,t0)+d.close_at)/2), y0=yb(0), y1=yb(d.change_usd), up=y1<y0?1:-1;
     const r=Math.min(4, bw/2, Math.abs(y1-y0)), xa=cx-bw/2, xb=cx+bw/2;
     svg+=`<path class="${d.change_usd<0?'down':'up'}" d="M${f1(xa)},${f1(y0)}V${f1(y1+up*r)}Q${f1(xa)},${f1(y1)} ${f1(xa+r)},${f1(y1)}H${f1(xb-r)}Q${f1(xb)},${f1(y1)} ${f1(xb)},${f1(y1+up*r)}V${f1(y0)}Z"/>`;
   }
-  svg+=`<line class="axis" x1="${L}" x2="${W-R}" y1="${f1(yb(0))}" y2="${f1(yb(0))}"/><text x="${L}" y="${Tb-10}">Each day's gain or loss, net of deposits</text>`;
-  if(bhi>0) svg+=`<text x="${L-8}" y="${f1(yb(bhi)+7)}" text-anchor="end">${dollarsSigned(bhi).replace(/\.\d+$/,'')}</text>`;
-  if(blo<0) svg+=`<text x="${L-8}" y="${f1(yb(blo))}" text-anchor="end">${dollarsSigned(blo).replace(/\.\d+$/,'')}</text>`;
+  svg+=`<line class="axis" x1="${L}" x2="${W-R}" y1="${f1(yb(0))}" y2="${f1(yb(0))}"/><text x="${L}" y="${Tb-10}">Each day's gain or loss${C?', net of deposits':''}</text>`;
+  const barEnd=(v)=>Math.abs(v)<10 ? dollarsSigned(v) : dollarsSigned(Math.round(v)).replace(/\.00$/,'');
+  if(bhi>0) svg+=`<text x="${L-8}" y="${f1(yb(bhi)+7)}" text-anchor="end">${barEnd(bhi)}</text>`;
+  if(blo<0) svg+=`<text x="${L-8}" y="${f1(yb(blo))}" text-anchor="end">${barEnd(blo)}</text>`;
   svg+=`<rect class="hit" x="${L}" y="${T}" width="${W-L-R}" height="${Tb+Hb-T}"/>`;
 
   const nearest=(t)=>{ let a=i0, b=n-1; while(b-a>1){ const mid=(a+b)>>1; if(s.t[mid]<t) a=mid; else b=mid; } return t-s.t[a]<=s.t[b]-t?a:b; };
   const m={W, H, T, Tb, Hb, t0, t1, i0, n, profitMode, svg, x, y, total, profit, nearest,
     delta:main(n-1)-main(i0), end:main(n-1),
-    timeAt:(px)=>s.t[nearest(t0+(px-L)/(W-L-R)*(t1-t0))]};
+    timeAt:(px)=>s.t[nearest(t0+(px-L)/(W-L-R)*span)]};
   EQ_MEMO={e, range:ui.range, measure:ui.measure, W, m};
   return m;
 }
@@ -1456,19 +1460,21 @@ function equityPanel(e){
     hover=`<line class="cross" x1="${hx.toFixed(1)}" x2="${hx.toFixed(1)}" y1="${m.T}" y2="${m.Tb+m.Hb}"/>`
       +dots.map(([c,v])=>`<circle class="dot ${c}" cx="${hx.toFixed(1)}" cy="${m.y(v).toFixed(1)}" r="4.5"/>`).join('');
     const when=new Date(t*1000).toLocaleString('en-US',{weekday:'short',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
-    tip=`<div class="eq-tip" style="${hx>W*.6?`right:${((W-hx+14)/W*100).toFixed(2)}%`:`left:${((hx+14)/W*100).toFixed(2)}%`}">
+    // Beside the crosshair on whichever side has room, and never off the chart.
+    const tw=232, tx=Math.max(0, Math.min(W-tw, hx+14+tw<=W ? hx+14 : hx-14-tw));
+    tip=`<div class="eq-tip" style="left:${(tx/W*100).toFixed(2)}%">
       <div class="when">${when}</div>
       ${C?`<div class="r"><span>${m.profitMode?key('accent'):''}Profit since funding</span><b>${dollars(m.profit(i))}</b></div>`:''}
       <div class="r"><span>Equity</span><b>${dollars(m.total(i))}</b></div>
       <div class="r"><span>${m.profitMode?'':key('c-kalshi')}Kalshi</span><b>${dollars(K[i])}</b></div>
       <div class="r"><span>${m.profitMode?'':key('c-pmus')}Polymarket US</span><b>${dollars(P[i])}</b></div>
       ${C?`<div class="r"><span>Capital paid in</span><b>${dollars(C[i])}</b></div>`:''}
-      ${day?`<div class="rule"></div><div class="r"><span>${day.close_at===m.t1?'Today so far':'That day'}</span><b>${dollarsSigned(day.change_usd)}</b></div>`:''}
+      ${day?`<div class="rule"></div><div class="r"><span>${day.day===new Date().toLocaleDateString('en-CA')?'Today so far':'That day'}</span><b>${dollarsSigned(day.change_usd)}</b></div>`:''}
     </div>`;
   }
 
-  const spanDays=(m.t1-m.t0)/86400, over=spanDays<1.5 ? `${Math.round(spanDays*24)} hours` : `${Math.round(spanDays)} days`;
-  const seg=(attr, opts, cur)=>`<div class="seg" role="group">${opts.map(([k,label])=>
+  const lag=Date.now()/1000-m.t1, spanDays=(m.t1-m.t0)/86400, over=spanDays<1.5 ? `${Math.round(spanDays*24)} hours` : `${Math.round(spanDays)} days`;
+  const seg=(name, attr, opts, cur)=>`<div class="seg" role="group" aria-label="${name}">${opts.map(([k,label])=>
     `<button data-${attr}="${k}" class="${k===cur?'on':''}" aria-pressed="${k===cur}">${label}</button>`).join('')}</div>`;
   const what=m.profitMode ? 'Profit since funding' : 'Equity by venue';
   return $(`<section class="wide">
@@ -1476,9 +1482,10 @@ function equityPanel(e){
       <div>${head}<div class="eq-delta"><b class="${sign(m.delta)}">${dollarsSigned(m.delta)}</b><span class="sub">${
         m.profitMode ? `profit over the last ${over}${spanDays>=2?` · ${dollarsSigned(m.delta/spanDays)} a day`:''}`
                      : `change in equity over the last ${over}, deposits included`}</span></div></div>
-      <div class="eq-controls">${seg('eq-measure', EQ_MEASURES, ui.measure)}${seg('eq-range', EQ_RANGES, ui.range)}</div>
+      <div class="eq-controls">${seg('Measure', 'eq-measure', EQ_MEASURES, ui.measure)}${seg('Range', 'eq-range', EQ_RANGES, ui.range)}</div>
     </div>
-    ${ui.measure==='profit'&&!C?`<div class="banner">Deposit history unreadable, so profit cannot be drawn and equity is shown instead: ${esc(e.deposits_error||'unknown reason')}</div>`:''}
+    ${lag>2700?`<div class="banner">The last sample is ${dur(lag)} old and everything here ends at it: arbbot-equity.timer should take one every 15 minutes.</div>`:''}
+    ${C?'':`<div class="banner">Deposit history unreadable, so ${ui.measure==='profit'?'profit cannot be drawn and equity is shown instead, and ':''}no deposit is netted out of a day's gain or loss: ${esc(e.deposits_error||'unknown reason')}</div>`}
     <div class="eq-wrap">
       <svg id="eq-chart" class="eq" viewBox="0 0 ${W} ${m.H}" role="img" tabindex="0"
         aria-label="${what} over the last ${over}, ending at ${dollars(m.end)}. Arrow keys step through the samples.">${m.svg}${hover}</svg>${tip}
@@ -1522,29 +1529,31 @@ function positionMap(b){
   const worth=(r)=>fresh?r.now_usd:null, left=(r)=>fresh?r.carry_left_usd:null;
   const add=(rows, f)=>rows.reduce((a,r)=>a+f(r), 0);
   const priced=M.filter(r=>worth(r)!=null), based=M.filter(r=>r.lots);
-  const carry=add(priced, left), unmarked=U.filter(u=>u.value_usd==null).length;
-  const why=(r)=>!r.lots ? 'no open ledger lot for this pair' : !fresh ? 'the lot marks are not fresh'
-    : 'the trader could not price a leg: the side of the book it would sell into is empty';
+  const carry=add(priced, left), unmarked=(rows)=>{ const n=rows.filter(u=>u.value_usd==null).length; return n?` · ${n} with no mark`:''; };
+  const why=(r)=>marks.at==null ? 'the lot marks could not be read' : !r.lots ? 'no open ledger lot for this pair'
+    : !fresh ? 'the lot marks cannot be used right now'
+    : 'the trader could not price a leg: no usable book, or nothing on the side it would sell into';
 
   const scale={lo:Math.min(0, ...priced.map(r=>worth(r)-r.paid_usd)), hi:Math.max(0, ...based.map(r=>r.par_usd-r.paid_usd))};
   const pills=(r)=>['kalshi','polymarket_us'].map(v=>
     `<span class="leg-pill ${v}" title="${esc(r[v].market)}">${VENUE_NAME[v]} ${esc(r[v].side)}</span>`).join('');
   const resolves=(r)=>{
-    if(!r.resolves_by) return '<span class="dim">—</span>';
     const at=Date.parse(r.resolves_by+'T00:00:00Z'), days=Math.ceil((at-Date.now())/86400000);
+    if(isNaN(at)) return r.resolves_by ? esc(r.resolves_by) : '<span class="dim">—</span>';
     return `${r.resolves_estimated?'~':''}${new Date(at).toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'})}
       <span class="sub">${days<0?'past due':days+'d'}</span>`;
   };
   const matched=M.map(r=>{
     const off=r.lots&&Math.abs(r.lots.qty-r.qty)>=pm.dust_below_contracts;
     return `<tr data-k="${esc(r.relationship_id)}">
-      <td><div class="map-pair" title="${esc(r.relationship_id)}">${esc(r.label)}</div>${pills(r)}</td>
+      <td><div class="map-pair" title="${esc(r.relationship_id)}">${esc(r.label)}</div>${pills(r)}${
+        r.veto?` <span class="sub warn" title="The registry no longer vouches that the two legs resolve alike, so the payout is not assured">registry verdict: ${esc(r.veto)}</span>`:''}</td>
       <td class="num">${resolves(r)}</td>
-      <td class="num">${qtyf(r.qty)}${!r.lots?'<div class="sub warn">no ledger lot</div>'
+      <td class="num">${qtyf(r.qty)}${marks.at==null?'':!r.lots?'<div class="sub warn">no ledger lot</div>'
         : off?`<div class="sub warn" title="The ledger and the venues do not hold the same quantity; the per-contract figures are the ledger's">ledger ${qtyf(r.lots.qty)}</div>`:''}</td>
       <td class="num">${r.paid_usd==null?'—':`${cents(r.paid_usd/r.qty)} → ${worth(r)==null?'—':cents(worth(r)/r.qty)}`}</td>
       <td>${scale.hi>scale.lo?carryBar(r, worth(r), scale):''}</td>
-      <td class="num"><b>${usd(left(r), why(r))}</b>${left(r)==null&&r.lots?`<div class="sub">${usd(r.par_usd-r.paid_usd)} locked</div>`:''}</td>
+      <td class="num"><b>${usd(left(r), why(r))}</b>${left(r)==null&&r.lots?`<div class="sub">${dollars(r.par_usd-r.paid_usd)} locked</div>`:''}</td>
       <td class="num">${pctf(fresh?r.apr_pct:null)}</td></tr>`;
   }).join('');
 
@@ -1552,19 +1561,23 @@ function positionMap(b){
   const leg=(u)=>`<td><div class="map-pair" title="${esc(u.relationship_id||u.market)}">${esc(u.label)}</div><span class="leg-pill ${u.venue}" title="${esc(u.market)}">${VENUE_NAME[u.venue]} ${esc(u.side)}</span></td>`;
   const unmatched=U.map(u=>`<tr data-k="${esc(u.venue+':'+u.market)}">${leg(u)}
     <td class="num">${qtyf(u.qty)}</td>
-    <td>${!u.relationship_id ? '<span class="warn">not in the registry</span>'
+    <td>${!u.relationship_id ? '<span class="warn">no Kalshi and Polymarket US pair in the registry</span>'
       : u.held_qty-u.qty>0.005 ? `the other ${qtyf(u.held_qty-u.qty)} of ${qtyf(u.held_qty)} are matched`
       : `no opposite position on ${VENUE_NAME[other[u.venue]]}`}</td>
     <td class="num">${u.mark==null?'<span class="warn">no mark</span>':cents(u.mark)}${u.mark!=null&&!executableLegFresh(u)?`<div class="sub" title="${esc(String(u.mark_updated_at||'no source time'))}">not a live book</div>`:''}</td>
-    <td class="num"><b>${usd(u.value_usd, 'no bid or ask on this leg to mark it at')}</b></td>
+    <td class="num"><b>${usd(u.value_usd, 'the trader holds no fresh two-sided book to mark this leg at')}</b></td>
     <td class="num">${usd(u.qty)}</td></tr>`).join('');
   const dust=D.map(u=>`<tr data-k="${esc(u.venue+':'+u.market)}">${leg(u)}
     <td class="num">${qtyf(u.qty)}</td><td class="num">${usd(u.value_usd, 'no mark')}</td></tr>`).join('');
 
   const notes=[];
+  if(pm.registry_error) notes.push(`The registry could not be read, so no position can be matched to its pair: ${esc(pm.registry_error)}`);
   if(!fresh) notes.push(!capitalFresh(b) ? 'The account snapshot is stale, so value now and carry are withheld.'
     : marks.at==null ? 'The trader\'s lot marks (data/exec/marks.json) could not be read, so cost, value now and carry are unknown.'
+    : marks.feeds_down ? `The books the trader prices its lots off cannot be assumed current (${esc(marks.feeds_down)}), so value now and carry are withheld.`
+    : marks.at>Date.now()/1000 ? 'The trader\'s lot marks are dated ahead of this browser\'s clock, so value now and carry are withheld.'
     : `The trader's lot marks are ${dur(Date.now()/1000-marks.at)} old (limit ${dur(marks.max_age_s)}), so value now and carry are withheld.`);
+  if(marks.unpriced_positions) notes.push(`${marks.unpriced_positions} open ledger lot(s) have no cost basis the trader could work out, and are missing from this map.`);
   if((pm.ledger_only||[]).length) notes.push(`The ledger holds open lots the venues do not show as a matched pair: ${
     pm.ledger_only.map(l=>`${esc(l.label)} (${qtyf(l.qty)} contracts, ${usd(l.cost_usd)} paid)`).join(', ')}. They are counted nowhere on this page.`);
   if(pm.unreadable) notes.push(`${pm.unreadable} venue position(s) had an unreadable quantity and are missing from this map.`);
@@ -1573,13 +1586,13 @@ function positionMap(b){
     ${notes.map(n=>`<div class="banner">${n}</div>`).join('')}
     <div class="map-tiles">
       <div class="metric-card"><span>Matched across both venues</span><b>${M.length} pair${M.length===1?'':'s'}</b>
-        <div>${qtyf(add(M, r=>r.qty))} contracts${based.length?` · paid ${usd(add(based, r=>r.paid_usd))}, pays ${usd(add(based, r=>r.par_usd))}`:''}${M.length>based.length?` · ${M.length-based.length} with no ledger lot`:''}</div></div>
+        <div>${qtyf(add(M, r=>r.qty))} contracts${based.length?` · paid ${usd(add(based, r=>r.paid_usd))}, pays ${usd(add(based, r=>r.par_usd))}`:''}${marks.at!=null&&M.length>based.length?` · ${M.length-based.length} with no ledger lot`:''}</div></div>
       <div class="metric-card"><span>Carry left to resolution</span><b>${priced.length?usd(carry):usd(null, M.length?'no matched pair is priced':'no matched pairs')}</b>
         <div>${priced.length?`worth ${usd(add(priced, worth))} now, net of exit fees · `:''}${priced.length} of ${M.length} pairs priced</div></div>
       <div class="metric-card"><span>Unmatched</span><b class="${U.length?'warn':''}">${U.length} leg${U.length===1?'':'s'}</b>
-        <div>${U.length?`${usd(add(U.filter(u=>u.value_usd!=null), u=>u.value_usd))} at current marks${unmarked?` · ${unmarked} with no mark`:''}`:'every leg has its hedge'}</div></div>
+        <div>${U.length?`${usd(add(U.filter(u=>u.value_usd!=null), u=>u.value_usd))} at current marks${unmarked(U)}`:'every leg has its hedge'}</div></div>
       <div class="metric-card"><span>Dust</span><b>${D.length}</b>
-        <div>${usd(add(D.filter(u=>u.value_usd!=null), u=>u.value_usd))} · each under ${qtyf(pm.dust_below_contracts)} contract</div></div>
+        <div>${usd(add(D.filter(u=>u.value_usd!=null), u=>u.value_usd))}${unmarked(D)} · each under ${qtyf(pm.dust_below_contracts)} contract</div></div>
     </div>
 
     <div class="map-head"><h2>Matched pairs · most carry left first</h2>
@@ -2636,9 +2649,11 @@ const fetchOr = (u) => json(u).catch(e => ({error: String(e.message || e)}));
    change at different moments; refreshing it through a loading state made it
    blank for the length of the request, ~45ms every 3s, which is a flicker you
    can see. What is on screen stays on screen until its replacement is ready. */
-async function refresh(){
+async function refresh(moved){
   const needs = NEEDS[page()]();
-  const keys = Object.keys(needs);
+  const topic = TOPIC[page()] || 'books';
+  const keys = Object.keys(needs).filter(k => !moved || moved(NEED_TOPIC[k] || topic));
+  if(!keys.length) return;
   const jobs = keys.map(k => fetchOr(needs[k]));
   const got = await Promise.all(jobs);
   set(st => {
@@ -2660,8 +2675,7 @@ function connect(){
     });
     // The first frame is not news: the initial refresh() already read everything.
     if(!Object.keys(prev).length) return;
-    const topic = TOPIC[page()] || 'books';
-    if(prev[topic] !== frame[topic]) refresh();   // refresh() carries the open chart
+    refresh(topic => prev[topic] !== frame[topic]);   // refresh() carries the open chart
   };
   es.onerror = () => set(st => { st.link =
     {cls:'bad', text:'● reconnecting…', title:'the dashboard cannot reach the server'}; });
