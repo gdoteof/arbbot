@@ -1004,8 +1004,8 @@
   entries: true
 
 - family: sen28-nhnom
-  from: 2028-09-12T04:00:00Z   # 2028-09-12 00:00 EDT
-  why: New Hampshire primary 2028-09-12
+  from: 2028-06-13T04:00:00Z   # 2028-06-13 00:00 EDT
+  why: New Hampshire primary; Kalshi expects it 2028-06-13 and PM-US dates it 2028-09-12, so the earlier day holds
   entries: true
 
 - family: gov28
