@@ -73,7 +73,7 @@ const RECENT: usize = 40;
 ///
 /// The cut lands mid-line, so the first fragment is dropped — a torn record
 /// parsed leniently is how a half-read price becomes a number.
-fn tail_json(path: &str, bytes: u64) -> Vec<Value> {
+pub(super) fn tail_json(path: &str, bytes: u64) -> Vec<Value> {
     let Ok(m) = std::fs::metadata(path) else { return Vec::new() };
     let from = m.len().saturating_sub(bytes);
     let Ok(mut f) = std::fs::File::open(path) else { return Vec::new() };

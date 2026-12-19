@@ -48,10 +48,13 @@ fn state_json(a: &Args) -> String {
     let opps = stat_sig(&format!("{}/opportunities-{day}.jsonl", a.scan_dir));
     let registry = stat_all(std::slice::from_ref(&a.registry));
     let exitability = stat_sig(&format!("{}/exitability/latest.json", a.data_dir));
+    // Every sample ever taken rides on `/api/equity`, and one is added every
+    // 15 minutes: its own key, so the 5-second `books` key does not refetch it.
+    let equity = stat_sig(&format!("{}/exec/equity_history.jsonl", a.data_dir));
     format!(
         "{{\"today\":\"{day}\",\"books\":{books},\"recording\":{recording},\
          \"opportunities\":{opps},\"pairs\":{registry},\"now\":{now_sig},\
-         \"exitability\":{exitability}}}"
+         \"exitability\":{exitability},\"equity\":{equity}}}"
     )
 }
 
