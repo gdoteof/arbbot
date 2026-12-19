@@ -228,6 +228,12 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-hormuz-26dec20", "2026-12-22", false),
     ("xvus-hormuz-26dec27", "2026-12-29", false),
     ("xvus-bbw-27jan02", "2026-12-29", true),
+    // Rotten Tomatoes scores: both venues read the Tomatometer at 10:00 ET on
+    // the Monday named in the id.
+    ("xvus-rt-avedoo-26dec21", "2026-12-21", false),
+    ("xvus-rt-dune3-26dec21", "2026-12-21", false),
+    ("xvus-rt-werwul-26dec28", "2026-12-28", false),
+    ("xvus-rt-artifi-27jan11", "2027-01-11", false),
     ("xvus-ust-26dec", "2026-12-31", false),
     // Awards. The other Oscar categories share the Best Picture row's pad. The
     // leagues announce their awards one at a time after the regular season, so
@@ -607,6 +613,10 @@ mod tests {
             ("xvus-hormuz-26dec20-wk-ge16", "2026-12-22", false),
             ("xvus-hormuz-26dec27-pk-ge9", "2026-12-29", false),
             ("xvus-bbw-27jan02-song-alliwantforchristmasisyou", "2026-12-29", true),
+            ("xvus-rt-avedoo-26dec21-ge40", "2026-12-21", false),
+            ("xvus-rt-dune3-26dec21-ge78", "2026-12-21", false),
+            ("xvus-rt-werwul-26dec28-ge73", "2026-12-28", false),
+            ("xvus-rt-artifi-27jan11-ge87", "2027-01-11", false),
             ("xvus-nfldraft-27-pick1-jeremiahsmith", "2027-04-30", true),
             ("xvus-gov27-kynomr-jamescomer", "2027-05-21", true),
             ("xvus-govcombo-27-dms-dla-rky", "2027-11-23", true),

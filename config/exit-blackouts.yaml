@@ -1008,6 +1008,32 @@
   why: New Hampshire primary; Kalshi expects it 2028-06-13 and PM-US dates it 2028-09-12, so the earlier day holds
   entries: true
 
+- family: rt-avedoo-26dec21
+  from: 2026-12-20T15:00:00Z   # 2026-12-20 10:00 ET
+  why: both venues read the Tomatometer 2026-12-21 10:00 ET; the last 24 hours, when one review can cross a strike
+  entries: true
+
+- family: rt-dune3-26dec21
+  from: 2026-12-20T15:00:00Z   # 2026-12-20 10:00 ET
+  why: both venues read the Tomatometer 2026-12-21 10:00 ET; the last 24 hours, when one review can cross a strike
+  entries: true
+
+- family: rt-werwul-26dec28
+  from: 2026-12-22T05:00:00Z   # 2026-12-22 00:00 ET
+  until: 2026-12-24T05:00:00Z
+  why: the review embargo is reported to lift 2026-12-23, two days before release; the first score appears then
+  entries: true
+
+- family: rt-werwul-26dec28
+  from: 2026-12-27T15:00:00Z   # 2026-12-27 10:00 ET
+  why: both venues read the Tomatometer 2026-12-28 10:00 ET; the last 24 hours, when one review can cross a strike
+  entries: true
+
+- family: rt-artifi-27jan11
+  from: 2027-01-10T15:00:00Z   # 2027-01-10 10:00 ET
+  why: both venues read the Tomatometer 2027-01-11 10:00 ET; the last 24 hours, when one review can cross a strike
+  entries: true
+
 - family: gov28
   from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
   why: general election 2028-11-07
