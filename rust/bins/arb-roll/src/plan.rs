@@ -23,6 +23,9 @@ pub struct KalshiMarket {
     /// The URLs its event names as settlement sources.
     pub sources: Vec<String>,
     pub status: String,
+    /// Kalshi's display subtitle; `:: <artist>` on the Billboard markets, whose
+    /// rule text names the title alone.
+    pub subtitle: String,
     pub rules_primary: String,
     pub rules_secondary: String,
     /// When Kalshi stops trading it, epoch seconds.
@@ -124,6 +127,7 @@ struct Read {
     date: Option<i64>,
     date0: Option<i64>,
     name: Option<String>,
+    artist: Option<String>,
     strike: Option<i64>,
 }
 
@@ -147,8 +151,8 @@ fn read(caps: &Captures) -> Option<Read> {
             "date0" => set(&mut r.date0, parse_date(text)?)?,
             "strike" => set(&mut r.strike, parse_strike(text)?)?,
             "name" => set(&mut r.name, text.clone())?,
-            // Anything else a template cuts out (the artist PM-US adds to a
-            // song) is not what tells two markets apart.
+            "artist" => set(&mut r.artist, text.clone())?,
+            // Anything else a template cuts out is not what tells two markets apart.
             _ => {}
         }
     }
@@ -161,26 +165,38 @@ struct Key {
     date: i64,
     date0: Option<i64>,
     name: String,
+    artist: String,
     strike: Option<i64>,
 }
 
-fn key(r: &Read, date: i64, strike_shift: i64) -> Option<Key> {
-    let name = r.name.as_deref().map(slug).unwrap_or_default();
+/// `offset` is the family's strike offset in whole units; `shift` is how much
+/// of it this venue's strike still needs to be in PM-US's terms.
+fn key(r: &Read, date: i64, offset: i64, shift: i64) -> Option<Key> {
+    let (name, artist) = (r.name.as_deref().map(slug).unwrap_or_default(), r.artist.as_deref().map(slug).unwrap_or_default());
     // A name that folds to nothing would pair with every other such name.
-    if r.name.is_some() && name.is_empty() {
+    if (r.name.is_some() && name.is_empty()) || (r.artist.is_some() && artist.is_empty()) {
         return None;
     }
-    Some(Key { date, date0: r.date0, name, strike: r.strike.map(|s| s + strike_shift) })
+    // "Above N-1" is "at least N" only on a whole-number scale: above 89.5 is
+    // 90 or more, and no offset makes that "90.5 or more".
+    if offset != 0 && r.strike.is_some_and(|s| s % 10_000 != 0) {
+        return None;
+    }
+    Some(Key { date, date0: r.date0, name, artist, strike: r.strike.map(|s| s + shift * 10_000) })
 }
 
 fn kalshi_key(f: &Family, m: &KalshiMarket) -> Option<Key> {
-    let r = read(&f.k_rules.capture(&m.rules_primary)?)?;
+    let mut caps = f.k_rules.capture(&m.rules_primary)?;
+    if let Some(t) = &f.k_subtitle {
+        caps.extend(t.capture(&m.subtitle)?);
+    }
+    let r = read(&caps)?;
     let second = read(&f.k_secondary.capture(&m.rules_secondary)?)?;
     let agrees = |a: Option<i64>, b: Option<i64>| b.is_none() || a == b;
     if !agrees(r.date, second.date) || !agrees(r.date0, second.date0) {
         return None;
     }
-    key(&r, r.date?, f.strike_offset * 10_000)
+    key(&r, r.date?, f.strike_offset, f.strike_offset)
 }
 
 /// `(film code, date)` when `slug` is one of this family's PM-US events.
@@ -200,7 +216,7 @@ fn pmus_key(f: &Family, m: &PmusMarket, day: i64) -> Option<Key> {
     f.p_rules.iter().find_map(|t| {
         let r = read(&t.capture(&m.description)?)?;
         // A text that names a date must name the event's.
-        (r.date.is_none() || r.date == Some(day)).then(|| key(&r, day, 0))?
+        (r.date.is_none() || r.date == Some(day)).then(|| key(&r, day, f.strike_offset, 0))?
     })
 }
 
@@ -209,20 +225,38 @@ fn sample(text: &str) -> String {
     if t.len() > 140 { format!("{}...", &t[..140]) } else { t }
 }
 
-/// Keys that exactly one market answers to; the rest are named in `notes`.
-fn unique<'a, M>(side: Vec<(Key, &'a M)>, name: impl Fn(&M) -> &str, notes: &mut Vec<String>) -> BTreeMap<Key, &'a M> {
+/// One venue's side of a family: what each market reads as, whether it is
+/// trading, and the registry pair that already holds it.
+struct Side<'a, M> {
+    markets: Vec<(Key, &'a M)>,
+    name: fn(&M) -> &str,
+    live: fn(&M) -> bool,
+    venue: &'static str,
+}
+
+/// The trading markets that are the only one on their venue to read as their
+/// key. Markets that are not trading count as twins too: one listed and not
+/// yet open makes the other just as ambiguous. A twin of a market the registry
+/// already pairs is flagged, because that pair was made before the twin existed.
+fn unique<'a, M>(side: Side<'a, M>, held: &Held, flags: &mut BTreeSet<String>, notes: &mut Vec<String>) -> BTreeMap<Key, &'a M> {
     let mut by: BTreeMap<Key, Vec<&M>> = BTreeMap::new();
-    for (k, m) in side {
+    for (k, m) in side.markets {
         by.entry(k).or_default().push(m);
     }
     by.into_iter()
         .filter_map(|(k, ms)| match ms.as_slice() {
-            [one] => Some((k, *one)),
+            [one] => (side.live)(one).then_some((k, *one)),
             many => {
-                notes.push(format!(
-                    "{} read as the same market, so none is paired",
-                    many.iter().map(|m| name(m)).collect::<Vec<_>>().join(" and ")
-                ));
+                let names = many.iter().map(|m| (side.name)(m)).collect::<Vec<_>>().join(" and ");
+                notes.push(format!("{names} read as the same market, so none is paired"));
+                for m in many {
+                    if let Some(rel) = held.legs.get(&(side.venue.to_string(), (side.name)(m).to_string())) {
+                        flags.insert(format!(
+                            "{rel} holds {}, and {names} read as the same market: check which one {rel} means",
+                            (side.name)(m)
+                        ));
+                    }
+                }
                 None
             }
         })
@@ -269,14 +303,17 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
     let mut flags: BTreeSet<String> = BTreeSet::new();
     let mut notes: Vec<String> = Vec::new();
 
-    // ---- Kalshi: every active market of the series, read against the template.
+    // ---- Kalshi: every market of the series, read against the template.
     let mut k_side = Vec::new();
     let mut k_events: BTreeMap<&str, (usize, usize, &KalshiMarket)> = BTreeMap::new();
-    for m in listing.kalshi.get(&f.series).into_iter().flatten().filter(|m| m.status == "active") {
-        let e = k_events.entry(m.event_ticker.as_str()).or_insert((0, 0, m));
-        e.0 += 1;
-        if let Some(k) = kalshi_key(f, m) {
-            e.1 += 1;
+    for m in listing.kalshi.get(&f.series).into_iter().flatten() {
+        let key = kalshi_key(f, m);
+        if m.status == "active" {
+            let e = k_events.entry(m.event_ticker.as_str()).or_insert((0, 0, m));
+            e.0 += 1;
+            e.1 += usize::from(key.is_some());
+        }
+        if let Some(k) = key {
             k_side.push((k, m));
         }
     }
@@ -293,16 +330,19 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
         }
     }
 
-    // ---- PM-US: every open market of the family's events.
+    // ---- PM-US: every market of the family's events.
     let mut p_side = Vec::new();
     let mut film_of: HashMap<&str, String> = HashMap::new();
     let mut p_events: BTreeMap<&str, (usize, usize, &PmusMarket)> = BTreeMap::new();
-    for m in listing.pmus.get(&f.tag).into_iter().flatten().filter(|m| m.open) {
+    for m in listing.pmus.get(&f.tag).into_iter().flatten() {
         let Some((film, day)) = pmus_event(f, &m.event_slug) else { continue };
-        let e = p_events.entry(m.event_slug.as_str()).or_insert((0, 0, m));
-        e.0 += 1;
-        if let Some(k) = pmus_key(f, m, day) {
-            e.1 += 1;
+        let key = pmus_key(f, m, day);
+        if m.open {
+            let e = p_events.entry(m.event_slug.as_str()).or_insert((0, 0, m));
+            e.0 += 1;
+            e.1 += usize::from(key.is_some());
+        }
+        if let Some(k) = key {
             film_of.insert(m.slug.as_str(), film);
             p_side.push((k, m));
         }
@@ -320,8 +360,18 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
         }
     }
 
-    let k_by = unique(k_side, |m: &KalshiMarket| m.ticker.as_str(), &mut notes);
-    let p_by = unique(p_side, |m: &PmusMarket| m.slug.as_str(), &mut notes);
+    let k_by = unique(
+        Side { markets: k_side, name: |m: &KalshiMarket| m.ticker.as_str(), live: |m| m.status == "active", venue: "kalshi" },
+        held,
+        &mut flags,
+        &mut notes,
+    );
+    let p_by = unique(
+        Side { markets: p_side, name: |m: &PmusMarket| m.slug.as_str(), live: |m| m.open, venue: "polymarket_us" },
+        held,
+        &mut flags,
+        &mut notes,
+    );
 
     let (mut paired, mut already, mut late, mut added) = (0usize, 0usize, BTreeSet::new(), 0usize);
     for (key, k) in &k_by {
@@ -361,8 +411,15 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
             flags.insert(format!("{label}: {} does not name {src} as its settlement source; not added", k.event_ticker));
             continue;
         }
+        if !k.ticker.is_ascii() || !p.slug.is_ascii() {
+            flags.insert(format!("{label}: {} / {} is not plain ASCII; not added", k.ticker, p.slug));
+            continue;
+        }
         let resolves = key.date + f.resolves_after;
-        let gap = resolves - et_day(k.close_ts);
+        // The day Kalshi's last trading second falls on: a close at 00:00 sharp
+        // is the day before, like one at 23:59.
+        let last_day = et_day(k.close_ts - 1);
+        let gap = resolves - last_day;
         if !(0..=2).contains(&gap) {
             flags.insert(format!(
                 "{label}: {} stops trading {}, {gap} day(s) before the {} its rule text resolves on; not added",
@@ -389,7 +446,7 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
             continue;
         }
         let stop = match f.stop {
-            Stop::Midnight => et_midnight(et_day(k.close_ts)),
+            Stop::Midnight => et_midnight(last_day).min(et_midnight(resolves)),
             Stop::HoursBeforeClose(h) => k.close_ts - h * 3600,
         };
         if stop - now < MIN_LIFE_S {
@@ -504,7 +561,9 @@ mod tests {
     }
 
     fn planned(pages: &crate::venues::Pages, held: &Held, now: i64) -> Plan {
-        plan(&families(), &crate::venues::listing(pages).unwrap(), held, now, "2026-12-19")
+        let (listing, unread) = crate::venues::listing(pages);
+        assert_eq!(unread, Vec::<String>::new());
+        plan(&families(), &listing, held, now, "2026-12-19")
     }
 
     fn find<'a>(p: &'a Plan, id: &str) -> &'a Entry {
@@ -526,10 +585,12 @@ mod tests {
             ids,
             [
                 "xvus-bbw-26dec29-album-christmas",
-                "xvus-bbw-26dec29-album-grandtheftautovithealbum",
+                "xvus-bbw-26dec29-album-ultimatechristmas",
                 "xvus-bbw-26dec29-song-alliwantforchristmasisyou",
+                "xvus-bbw-26dec29-song-feliznavidad",
                 "xvus-bbw-26dec29-song-lastchristmas",
                 "xvus-bbw-26dec29-top10-feliznavidad",
+                "xvus-bbw-26dec29-top10-itsbeginningtolookalotlikechristmas",
                 "xvus-bestaiwk-26dec21-anthropic",
                 "xvus-bestaiwk-26dec21-google",
                 "xvus-dslw-26dec21-gt5p04",
@@ -557,22 +618,32 @@ mod tests {
         assert_eq!(legs(find(&p, "xvus-bestaiwk-26dec21-anthropic")), ("KXLLM1-26DEC21-ANTH", "aimrc-company1-wk-2026-12-21-anthro"));
         assert_eq!(legs(find(&p, "xvus-dslw-26dec21-gt5p04")), ("KXDIESELW-26DEC21-T5.04", "aaagaspc-usdsl-week-2026-12-21-gt5pt0400"));
 
+        // Kalshi lists "Ultimate Christmas" twice, by Bing Crosby and by Frank
+        // Sinatra, under one rule text; PM-US lists Crosby's. The artist in
+        // Kalshi's subtitle picks the right one. Same for the two recordings of
+        // "It's Beginning to Look a Lot Like Christmas", and for an accent
+        // (Kalshi's "José Feliciano" is PM-US's "Jose Feliciano").
+        assert_eq!(legs(find(&p, "xvus-bbw-26dec29-album-ultimatechristmas")), ("KXTOPALBUM-27JAN02-ULT", "ccrc-bilbrd-1album-2027-01-02-ultchr"));
+        assert_eq!(
+            legs(find(&p, "xvus-bbw-26dec29-top10-itsbeginningtolookalotlikechristmas")),
+            ("KXRANKLISTSONGTOP10-27JAN02-ITSB", "ccpc-bilbrd-top10-xmas-2027-01-02-beglok")
+        );
+
         // Left out, each for its own reason: Pendulum's strikes are one point
         // apart on the two venues (Kalshi "above 45" is PM-US "46 or more");
-        // the head-to-head and popcorn events are other products; Kalshi
-        // lists two titles twice; the monthly AI event has no weekly partner.
+        // the head-to-head and popcorn events are other products; the monthly
+        // AI event has no weekly partner; the GTA album is by "Various
+        // Artists" on Kalshi and by "Soundtrack" on PM-US.
         for id in &ids {
-            assert!(!id.contains("pendul") && !id.contains("dunpar") && !id.contains("26dec31"), "{id}");
+            assert!(!id.contains("pendul") && !id.contains("dunpar") && !id.contains("26dec31") && !id.contains("grandtheft"), "{id}");
         }
-        let notes = p.notes.join("\n");
-        assert!(notes.contains("KXTOPSONG-27JAN02-ITSB and KXTOPSONG-27JAN02-ITSBE read as the same market"), "{notes}");
-        assert!(notes.contains("KXTOPALBUM-27JAN02-ULT and KXTOPALBUM-27JAN02-ULTI read as the same market"), "{notes}");
+        assert!(!p.notes.join("\n").contains("read as the same market"), "{:?}", p.notes);
 
         let e = find(&p, "xvus-gasw-26dec21-gt3p34");
         assert_eq!((e.verdict.as_str(), e.vetted_by.as_str(), e.vetted_at.as_str()), ("equivalent-with-caveat", "agent", "2026-12-19"));
         assert!(e.caveats[0].starts_with("Rolled 2026-12-19 by arb-roll: both venues' rule text is the KXAAAGASW template"));
         assert!(e.rule_citations.polymarket_us.ends_with("https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf."));
-        assert!(p.add.iter().all(|e| serde_yaml::to_string(e).unwrap().is_ascii()));
+        assert!(crate::registry_io::entries_yaml(&p.add).is_ascii());
         assert_eq!(find(&p, "xvus-nflx-26dec22-movus-drseussthegrinch").category.as_deref(), Some("culture"));
     }
 
@@ -744,7 +815,94 @@ mod tests {
         let e = &mut pages.kalshi.get_mut("KXRT").unwrap()[0]["events"][0];
         e.as_object_mut().unwrap().remove("exchange_index");
         e["markets"][0].as_object_mut().unwrap().remove("exchange_index");
-        assert!(crate::venues::listing(&pages).unwrap_err().contains("no exchange_index"));
+        let (listing, unread) = crate::venues::listing(&pages);
+        assert!(unread.len() == 1 && unread[0].starts_with("KXRT: ") && unread[0].contains("no exchange_index"), "{unread:?}");
+        assert!(!listing.kalshi.contains_key("KXRT") && listing.kalshi.contains_key("KXLLM1"), "the other series are still read");
+    }
+
+    /// Change one field of one Kalshi market, found by ticker.
+    fn set_kalshi(pages: &mut crate::venues::Pages, ticker: &str, field: &str, value: serde_json::Value) {
+        let series = ticker.split('-').next().unwrap();
+        for e in pages.kalshi.get_mut(series).unwrap()[0]["events"].as_array_mut().unwrap() {
+            for m in e["markets"].as_array_mut().unwrap() {
+                if m["ticker"] == ticker {
+                    m[field] = value.clone();
+                    return;
+                }
+            }
+        }
+        panic!("{ticker} is not in the fixture");
+    }
+
+    #[test]
+    fn two_markets_under_one_text_are_never_guessed_between() {
+        use serde_json::json;
+        // Kalshi drops the artist from both "Ultimate Christmas" markets: the
+        // subtitle no longer reads as the template, so neither can be paired.
+        let mut pages = pages();
+        set_kalshi(&mut pages, "KXTOPALBUM-27JAN02-ULT", "subtitle", json!(""));
+        set_kalshi(&mut pages, "KXTOPALBUM-27JAN02-ULTI", "subtitle", json!(""));
+        let p = planned(&pages, &Held::default(), now());
+        assert!(p.add.iter().all(|e| !e.id.contains("ultimatechristmas")));
+
+        // Both carry the same artist: twins, and neither is paired, whether or
+        // not the second one is trading yet.
+        for status in ["active", "initialized", "finalized"] {
+            let mut pages = self::pages();
+            set_kalshi(&mut pages, "KXTOPALBUM-27JAN02-ULTI", "subtitle", json!(":: Bing Crosby"));
+            set_kalshi(&mut pages, "KXTOPALBUM-27JAN02-ULTI", "status", json!(status));
+            let p = planned(&pages, &Held::default(), now());
+            assert!(p.add.iter().all(|e| !e.id.contains("ultimatechristmas")), "{status}");
+            assert!(p.notes.iter().any(|n| n.contains("KXTOPALBUM-27JAN02-ULT and KXTOPALBUM-27JAN02-ULTI read as the same market")), "{status}: {:?}", p.notes);
+
+            // The registry paired one of them before its twin was listed.
+            let mut held = Held::default();
+            held.ids.insert("xvus-bbw-26dec29-album-ultimatechristmas".into());
+            held.legs.insert(("kalshi".into(), "KXTOPALBUM-27JAN02-ULT".into()), "xvus-bbw-26dec29-album-ultimatechristmas".into());
+            held.legs.insert(("polymarket_us".into(), "ccrc-bilbrd-1album-2027-01-02-ultchr".into()), "xvus-bbw-26dec29-album-ultimatechristmas".into());
+            let p = planned(&pages, &held, now());
+            assert!(
+                p.flagged.iter().any(|f| f.starts_with("xvus-bbw-26dec29-album-ultimatechristmas holds KXTOPALBUM-27JAN02-ULT, and")),
+                "{status}: {:?}",
+                p.flagged
+            );
+        }
+
+        // A market that is not trading is never paired itself.
+        let mut pages = self::pages();
+        set_kalshi(&mut pages, "KXTOPSONG-27JAN02-LAS", "status", json!("initialized"));
+        assert!(planned(&pages, &Held::default(), now()).add.iter().all(|e| !e.id.contains("song-lastchristmas")));
+    }
+
+    #[test]
+    fn an_offset_strike_must_be_a_whole_number() {
+        // "Above 89.5" is 90 or more on a whole-number score; PM-US's "90.5 or
+        // more" is 91 or more. The offset must not pair them.
+        let p = with(|l| l.replace("score of above 89 on Jan 11, 2027", "score of above 89.5 on Jan 11, 2027").replace("score of 90 or more on January 11, 2027", "score of 90.5 or more on January 11, 2027"));
+        let rt: Vec<&str> = p.add.iter().map(|e| e.id.as_str()).filter(|id| id.starts_with("xvus-rt-")).collect();
+        assert_eq!(rt, ["xvus-rt-27jan11-artifi-ge87"]);
+        // Fuel strikes have no offset and are fractions on both venues.
+        assert_eq!(has(&p, "gasw"), 2);
+    }
+
+    #[test]
+    fn the_cutoff_is_the_day_of_kalshis_last_trading_second() {
+        use serde_json::json;
+        let stop = |close: &str| {
+            let p = with_kalshi("KXAAAGASW", |e| {
+                for m in e["markets"].as_array_mut().unwrap() {
+                    m["close_time"] = json!(close);
+                }
+            });
+            fmt_z(find(&p, "xvus-gasw-26dec21-gt3p34").roll.stop)
+        };
+        // 23:59 ET on the 20th, as listed, and 00:00 ET on the 21st sharp: the
+        // same last day of trading, so the same cutoff.
+        assert_eq!(stop("2026-12-21T04:59:00Z"), "2026-12-20T05:00:00Z");
+        assert_eq!(stop("2026-12-21T05:00:00Z"), "2026-12-20T05:00:00Z");
+        // A close during the figure's own day never puts the cutoff later than
+        // the start of that day.
+        assert_eq!(stop("2026-12-21T15:00:00Z"), "2026-12-21T05:00:00Z");
     }
 
     #[test]

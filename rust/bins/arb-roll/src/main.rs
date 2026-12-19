@@ -1,7 +1,7 @@
 //! arb-roll — add the new instances of the recurring market families.
 //!
 //!   arb-roll [--write] [--registry config/registry.yaml] [--rollers config/rollers.yaml]
-//!            [--blackouts config/exit-blackouts.yaml] [--report data/roll/last.json]
+//!            [--blackouts config/exit-blackouts.yaml] [--report FILE]
 //!            [--creds ~/.arbbot-credentials] [--kalshi-key kalshi_recorder]
 //!            [--listing FILE] [--save-listing FILE]
 //!
@@ -36,7 +36,7 @@ struct Args {
     registry: String,
     rollers: String,
     blackouts: String,
-    report: String,
+    report: Option<String>,
     creds: String,
     kalshi_key: String,
     listing: Option<String>,
@@ -50,7 +50,7 @@ fn args() -> Result<Args, String> {
         registry: "config/registry.yaml".into(),
         rollers: "config/rollers.yaml".into(),
         blackouts: "config/exit-blackouts.yaml".into(),
-        report: "data/roll/last.json".into(),
+        report: None,
         creds: format!("{home}/.arbbot-credentials"),
         // The retired Python recorder's key: nothing live spends its budget.
         kalshi_key: "kalshi_recorder".into(),
@@ -65,7 +65,7 @@ fn args() -> Result<Args, String> {
             "--registry" => a.registry = value()?,
             "--rollers" => a.rollers = value()?,
             "--blackouts" => a.blackouts = value()?,
-            "--report" => a.report = value()?,
+            "--report" => a.report = Some(value()?),
             "--creds" => a.creds = value()?,
             "--kalshi-key" => a.kalshi_key = value()?,
             "--listing" => a.listing = Some(value()?),
@@ -76,22 +76,22 @@ fn args() -> Result<Args, String> {
     Ok(a)
 }
 
-/// The venues' pages for every family, and the families that could be read.
-fn fetch(a: &Args, families: Vec<spec::Family>, flagged: &mut Vec<String>) -> Result<(venues::Pages, Vec<spec::Family>), String> {
+/// The venues' pages for every family. A series or tag that cannot be fetched
+/// is flagged and left out, and its families are skipped this run.
+fn fetch(a: &Args, families: &[spec::Family], flagged: &mut Vec<String>) -> Result<venues::Pages, String> {
     if let Some(path) = &a.listing {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        let pages = serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?;
-        return Ok((pages, families));
+        return serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"));
     }
     let fetcher = venues::Fetcher::new(std::path::Path::new(&a.creds), &a.kalshi_key)?;
     let mut pages = venues::Pages::default();
     let mut unread = BTreeSet::new();
-    for f in &families {
+    for f in families {
         if !pages.pmus.contains_key(&f.tag) && !unread.contains(&f.tag) {
             match fetcher.pmus(&f.tag) {
                 Ok(p) => drop(pages.pmus.insert(f.tag.clone(), p)),
                 Err(e) => {
-                    flagged.push(format!("PM-US tag {} could not be read, so its families are skipped this run: {e}", f.tag));
+                    flagged.push(format!("PM-US tag {} could not be fetched, so its families are skipped this run: {e}", f.tag));
                     unread.insert(f.tag.clone());
                 }
             }
@@ -101,11 +101,10 @@ fn fetch(a: &Args, families: Vec<spec::Family>, flagged: &mut Vec<String>) -> Re
         }
         match fetcher.kalshi(&f.series) {
             Ok(p) => drop(pages.kalshi.insert(f.series.clone(), p)),
-            Err(e) => flagged.push(format!("{} could not be read, so it is skipped this run: {e}", f.series)),
+            Err(e) => flagged.push(format!("{} could not be fetched, so it is skipped this run: {e}", f.series)),
         }
     }
-    let read = families.into_iter().filter(|f| pages.kalshi.contains_key(&f.series) && pages.pmus.contains_key(&f.tag)).collect();
-    Ok((pages, read))
+    Ok(pages)
 }
 
 fn run() -> Result<(), String> {
@@ -116,12 +115,22 @@ fn run() -> Result<(), String> {
     let old = registry_io::parse(&registry_text).map_err(|e| format!("{}: {e}", a.registry))?;
 
     let mut flagged = Vec::new();
-    let (pages, families) = fetch(&a, families, &mut flagged)?;
+    let pages = fetch(&a, &families, &mut flagged)?;
     if let Some(path) = &a.save_listing {
         let text = serde_json::to_string(&pages).map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
     }
-    let listing = venues::listing(&pages)?;
+    let (listing, unread) = venues::listing(&pages);
+    for e in unread {
+        flagged.push(format!("could not be read, so its families are skipped this run: {e}"));
+    }
+    let families: Vec<spec::Family> =
+        families.into_iter().filter(|f| listing.kalshi.contains_key(&f.series) && listing.pmus.contains_key(&f.tag)).collect();
+    for id in &old.blockless {
+        flagged.push(format!(
+            "{id} has a rolled id and no `roll` block, so no cutoff row can be written for it and the trader takes no entries on it"
+        ));
+    }
 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -196,11 +205,12 @@ fn run() -> Result<(), String> {
         "flagged": flagged,
         "notes": plan.notes,
     });
-    if let Some(dir) = std::path::Path::new(&a.report).parent() {
+    let Some(path) = &a.report else { return Ok(()) };
+    if let Some(dir) = std::path::Path::new(path).parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
-    registry_io::write_atomic(&a.report, &text, &|_| Ok(()))
+    registry_io::write_atomic(path, &text, &|_| Ok(()))
 }
 
 fn main() {

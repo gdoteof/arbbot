@@ -257,6 +257,18 @@ pub fn window_holds(w: &Window, rel_id: &str, now: f64) -> bool {
     now >= *from && now < *until && rel_id.contains(family.as_str())
 }
 
+/// A pair `arb-roll` added that no open-ended row covers. Its row in the
+/// roller's file is the only thing that stops it quoting through its own
+/// reveal, so without one (the file is missing, or the pair was put in the
+/// registry by hand) it must be treated as blacked out.
+pub fn uncovered_roll(rows: &[Window], rel_id: &str) -> bool {
+    arb_core::resolve::is_rolled(rel_id)
+        && !rows.iter().any(|(family, _, until, _)| until.is_infinite() && rel_id.contains(family.as_str()))
+}
+
+pub const UNCOVERED_ROLL: &str =
+    "a rolled pair with no cutoff row in config/exit-blackouts.roll.yaml (run arb-roll --write to rebuild it)";
+
 /// `Ok` = the parsed windows; `Err` = a file that exists and cannot be
 /// trusted, which blacks out EVERY exit until fixed.
 static BLACKOUTS: Mutex<Result<Windows, String>> = Mutex::new(Ok(Vec::new()));
@@ -343,7 +355,8 @@ pub(super) fn blackout(rel_id: &str, now: f64) -> Option<String> {
         Ok(rows) => rows
             .iter()
             .find(|w| window_holds(w, rel_id, now))
-            .map(|(family, _, _, why)| format!("exit blackout on `{family}`: {why}")),
+            .map(|(family, _, _, why)| format!("exit blackout on `{family}`: {why}"))
+            .or_else(|| uncovered_roll(rows, rel_id).then(|| format!("exit blackout: {UNCOVERED_ROLL}"))),
     }
 }
 
@@ -458,6 +471,14 @@ mod tests {
         assert!(!held("xvus-hormuz-26dec29-pk-ge9", "2026-12-23T05:00:00Z"));
         assert!(held("xvus-hormuz-26dec29-pk-ge9", "2027-06-01T00:00:00Z"), "the cutoff never lifts");
         assert_eq!(read_rows(path, false).unwrap().len(), 11, "exits read the same rows");
+        // A rolled pair is covered by its instance's open row and by nothing else.
+        assert!(!uncovered_roll(&rows, "xvus-gasw-26dec21-gt3p34"));
+        assert!(uncovered_roll(&rows, "xvus-gasw-26dec28-gt3p34"), "next week's instance has no row yet");
+        assert!(uncovered_roll(&rows[..1], "xvus-hormuz-26dec29-pk-ge9"), "the hand-written file alone");
+        let bounded: Vec<Window> = rows.iter().filter(|r| r.2.is_finite()).cloned().collect();
+        assert!(uncovered_roll(&bounded, "xvus-hormuz-26dec29-pk-ge9"), "a bounded window is not a cutoff");
+        assert!(!uncovered_roll(&[], "xvus-hormuz-26dec27-pk-ge9"), "a hand-added pair needs no roller row");
+        assert!(!uncovered_roll(&[], "xvus-tsla-q3-deliv-q3-above-480k"));
         std::fs::write(&roll, "# nothing rolled\n[]\n").unwrap();
         assert_eq!(read_entry_blackouts(path).unwrap().len(), 1);
         std::fs::write(&roll, "- family: \"-gasw-26dec28-\"\n  from: 2026-12-27T05:00:00Z\n  entries: true\n").unwrap();
@@ -476,6 +497,11 @@ mod tests {
         assert!(blackout("xvus-tsla-q3-deliv-q3-above-480k", 99.0).is_none());
         assert!(blackout("xvus-tsla-q3-deliv-q3-above-480k", 100.0).is_some());
         assert!(blackout("xvus-nobel-peace-26-unrwa", 100.0).is_none());
+        // A rolled pair with no cutoff row rests no exit, whatever the clock says.
+        assert!(blackout("xvus-gasw-26dec28-gt3p34", 0.0).unwrap().contains("no cutoff row"));
+        set_blackouts(Ok(vec![("-gasw-26dec28-".into(), 500.0, f64::INFINITY, "AAA".into())]));
+        assert!(blackout("xvus-gasw-26dec28-gt3p34", 0.0).is_none());
+        assert!(blackout("xvus-gasw-26dec28-gt3p34", 500.0).unwrap().contains("AAA"));
         set_blackouts(Err("bad yaml".into()));
         assert!(blackout("xvus-nobel-peace-26-unrwa", 0.0).is_some());
         set_blackouts(Ok(Vec::new()));

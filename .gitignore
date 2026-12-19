@@ -33,6 +33,8 @@ config/registry.yaml
 config/registry-rejected.yaml
 config/registry-settled.yaml
 config/registry.yaml.bak*
+# what arb-roll and roll.sh leave behind if they die mid-write
+config/.registry.yaml.*
 # written by arb-roll from the registry on every run
 config/exit-blackouts.roll.yaml
 # topic capital budgets reveal the trading-family strategy — same treatment

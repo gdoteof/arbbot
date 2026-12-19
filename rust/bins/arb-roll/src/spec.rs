@@ -44,6 +44,8 @@ struct RawKalshi {
     series: String,
     #[serde(default)]
     source: Option<String>,
+    #[serde(default)]
+    subtitle: Option<String>,
     rules: String,
     #[serde(default)]
     rules_secondary: String,
@@ -89,6 +91,9 @@ pub struct Family {
     /// text that does not say where its figure comes from.
     pub k_source: Option<String>,
     pub k_rules: Template,
+    /// Kalshi's display subtitle as a template, where it carries something the
+    /// rule text leaves out (`:: {artist}`).
+    pub k_subtitle: Option<Template>,
     pub k_secondary: Template,
     pub tag: String,
     pub event_prefix: String,
@@ -135,6 +140,7 @@ fn compile(r: Raw) -> Result<Family, String> {
     let key = Template::parse(&r.key).map_err(&at)?;
     let k_rules = Template::parse(&r.kalshi.rules).map_err(&at)?;
     let k_secondary = Template::parse(&r.kalshi.rules_secondary).map_err(&at)?;
+    let k_subtitle = r.kalshi.subtitle.as_deref().map(Template::parse).transpose().map_err(&at)?;
     let p_rules = r.pmus.rules.iter().map(|t| Template::parse(t)).collect::<Result<Vec<_>, _>>().map_err(&at)?;
     if p_rules.is_empty() {
         return Err(at("pmus.rules is empty".into()));
@@ -147,8 +153,9 @@ fn compile(r: Raw) -> Result<Family, String> {
     }
     // Both venues must say the same things about a market, or a pair could
     // agree on a strike and differ on the period.
-    for hole in ["date0", "name", "strike"] {
-        if p_rules.iter().any(|p| has(p, hole) != has(&k_rules, hole)) {
+    for hole in ["date0", "name", "artist", "strike"] {
+        let kalshi = has(&k_rules, hole) || k_subtitle.as_ref().is_some_and(|t| has(t, hole));
+        if p_rules.iter().any(|p| has(p, hole) != kalshi) {
             return Err(at(format!("{{{hole}}} is in one venue's rules and not the other's")));
         }
     }
@@ -195,6 +202,7 @@ fn compile(r: Raw) -> Result<Family, String> {
         series: r.kalshi.series,
         k_source: r.kalshi.source,
         k_rules,
+        k_subtitle,
         k_secondary,
         tag: r.pmus.tag,
         event_prefix: r.pmus.event_prefix,
@@ -263,6 +271,11 @@ families:
         assert!(broken("on {date}, then", "on the day, then").contains("{date}"));
         assert!(broken("for {date}.\"]", "for {date} from {date0}.\"]").contains("{date0}"));
         assert!(broken("gt{strike}", "gt{name}").contains("{name}"));
+        assert!(broken("gas is greater than ${strike} for {date}.", "gas by {artist} is greater than ${strike} for {date}.").contains("{artist}"));
+        let with_artist = ONE
+            .replace("gas is greater than ${strike} for {date}.", "gas by {artist} is greater than ${strike} for {date}.")
+            .replace("      series: KXAAAGASW\n", "      series: KXAAAGASW\n      subtitle: \":: {artist}\"\n");
+        assert!(parse(&with_artist).unwrap()[0].k_subtitle.is_some());
         assert!(broken("entries_stop: midnight", "entries_stop: noon").contains("entries_stop"));
         assert!(broken("AAA publishes at 10:00 ET", "AAA publie \u{e0} 10 h").contains("ASCII"));
         assert!(broken("oracle_risk: low", "oracle_risk: low\n    budget: 5").contains("budget"));

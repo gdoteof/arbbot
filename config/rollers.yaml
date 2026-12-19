@@ -9,7 +9,9 @@
 #   {strike}  a number
 #   {name}    a title or a company; two venues' names pair when they are the
 #             same letters and digits
-#   anything else (PM-US's {artist}) is skipped
+#   {artist}  who a title is by; Kalshi's rule text leaves it out, so it is read
+#             from the market's `subtitle` field (see `kalshi.subtitle`)
+#   anything else is skipped
 #
 # A market is paired only if BOTH venues' full text is the template word for
 # word (runs of whitespace and curly quotes aside) and date, strike and name
@@ -23,6 +25,10 @@
 #   entries_stop               `midnight`: 00:00 ET on the day Kalshi stops trading;
 #                              `24h`: that long before Kalshi stops trading
 #   windows                    earlier reveals that move the family without deciding it
+#
+# To revoke a rolled pair, set its registry verdict to `rejected` and leave the
+# entry in place. A deleted entry frees its two markets, and the next run pairs
+# them again.
 #
 # The stem must be listed in `arb_core::roll::STEMS`; the Kalshi series must
 # have a maker-fee row in `arb_core::fees`. Budgets are the stem's row in
@@ -364,6 +370,8 @@ families:
     key: "song-{name}"
     kalshi:
       series: KXTOPSONG
+      # The rule text is the same for two albums of one title; the artist tells them apart.
+      subtitle: ":: {artist}"
       rules: >-
         If {name} is #1 on the Billboard Hot 100 chart for the Week of {date}, then the market
         resolves to Yes.
@@ -404,9 +412,8 @@ families:
         Same chart: No. 1 on the Billboard chart dated the Saturday after the date in the id.
         A tie pays $1 divided by the number tied, rounded down, on both.
       - >-
-        Kalshi names the title only and PM-US the title and the artist; paired on the title,
-        and a title either venue lists twice is left out. RESIDUAL, off-path: another artist's
-        work with the same title takes No. 1.
+        Title and artist agree on both venues. Kalshi's rule text names the title only; its
+        artist is the market's subtitle, which is what tells two works of one title apart.
       - >-
         TIMING: Kalshi stops trading at 23:59 ET on the Sunday before the chart.
         config/exit-blackouts.roll.yaml stops entries from 00:00 ET that Sunday, and from
@@ -416,6 +423,8 @@ families:
     key: "album-{name}"
     kalshi:
       series: KXTOPALBUM
+      # The rule text is the same for two albums of one title; the artist tells them apart.
+      subtitle: ":: {artist}"
       rules: >-
         If {name} is #1 on the Billboard 200 chart for the Week of {date}, then the market
         resolves to Yes.
@@ -446,6 +455,8 @@ families:
     key: "top10-{name}"
     kalshi:
       series: KXRANKLISTSONGTOP10
+      # The rule text is the same for two albums of one title; the artist tells them apart.
+      subtitle: ":: {artist}"
       rules: >-
         If {name} is Top 10 on the Billboard Hot 100 chart for the Week of {date}, then the
         market resolves to Yes.
@@ -472,9 +483,8 @@ families:
     caveats:
       - Same chart; ranked 1 to 10 on the Billboard Hot 100 dated the Saturday after the date in the id.
       - >-
-        Kalshi names the title only and PM-US the title and the artist; paired on the title,
-        and a title either venue lists twice is left out. RESIDUAL, off-path: another artist's
-        recording of the title charts instead.
+        Title and artist agree on both venues. Kalshi's rule text names the title only; its
+        artist is the market's subtitle, which is what tells two recordings of one title apart.
       - >-
         TIMING: Kalshi stops trading at 23:59 ET on the Sunday before the chart.
         config/exit-blackouts.roll.yaml stops entries from 00:00 ET that Sunday, and from

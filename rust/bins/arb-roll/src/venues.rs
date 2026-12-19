@@ -58,6 +58,7 @@ fn kalshi_markets(page: &Value, out: &mut Vec<KalshiMarket>) -> Result<(), Strin
                 exchange_index,
                 sources: sources.clone(),
                 status: text(m, "status", ticker)?.to_string(),
+                subtitle: m["subtitle"].as_str().unwrap_or("").to_string(),
                 rules_primary: text(m, "rules_primary", ticker)?.to_string(),
                 rules_secondary: m["rules_secondary"].as_str().unwrap_or("").to_string(),
                 close_ts: parse_z(close).ok_or_else(|| format!("{ticker}: close_time {close:?}"))?,
@@ -85,21 +86,26 @@ fn pmus_markets(page: &Value, out: &mut Vec<PmusMarket>) -> Result<(), String> {
     Ok(())
 }
 
-pub fn listing(pages: &Pages) -> Result<Listing, String> {
-    let mut out = Listing::default();
+/// The markets in `pages`, and what could not be read. A series or tag with
+/// one unreadable market is left out whole: a family is planned from a
+/// complete listing or not at all, and the others are not held up by it.
+pub fn listing(pages: &Pages) -> (Listing, Vec<String>) {
+    let (mut out, mut errors) = (Listing::default(), Vec::new());
     for (series, ps) in &pages.kalshi {
-        let markets = out.kalshi.entry(series.clone()).or_default();
-        for p in ps {
-            kalshi_markets(p, markets).map_err(|e| format!("{series}: {e}"))?;
+        let mut markets = Vec::new();
+        match ps.iter().try_for_each(|p| kalshi_markets(p, &mut markets)) {
+            Ok(()) => drop(out.kalshi.insert(series.clone(), markets)),
+            Err(e) => errors.push(format!("{series}: {e}")),
         }
     }
     for (tag, ps) in &pages.pmus {
-        let markets = out.pmus.entry(tag.clone()).or_default();
-        for p in ps {
-            pmus_markets(p, markets).map_err(|e| format!("{tag}: {e}"))?;
+        let mut markets = Vec::new();
+        match ps.iter().try_for_each(|p| pmus_markets(p, &mut markets)) {
+            Ok(()) => drop(out.pmus.insert(tag.clone(), markets)),
+            Err(e) => errors.push(format!("PM-US tag {tag}: {e}")),
         }
     }
-    Ok(out)
+    (out, errors)
 }
 
 fn now_ms() -> u128 {
@@ -173,16 +179,15 @@ impl Fetcher {
         for n in 0..MAX_PAGES {
             let q = format!("tag_slug={tag}&closed=false&limit={PAGE}&offset={}", n * PAGE);
             let page = get(&self.pmus, "/v1/events", &q, &Vec::new)?;
-            let got = page["events"].as_array().map_or(0, Vec::len);
-            // A page that repeats the one before means the gateway ignored the
-            // offset; stopping there keeps one copy of each market.
+            let got = page["events"].as_array().ok_or_else(|| format!("{tag}: page has no `events` list"))?.len();
+            // Read on until a page comes back empty: a gateway that caps a page
+            // below what was asked must not look like the end of the list. A
+            // page that repeats the one before means it ignored the offset.
             let repeat = pages.last().is_some_and(|prev: &Value| prev["events"] == page["events"]);
-            if got > 0 && !repeat {
-                pages.push(page);
-            }
-            if got < PAGE || repeat {
+            if got == 0 || repeat {
                 return Ok(pages);
             }
+            pages.push(page);
         }
         Err(format!("{tag}: still full pages after {MAX_PAGES}"))
     }

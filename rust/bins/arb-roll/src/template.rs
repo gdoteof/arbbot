@@ -154,8 +154,11 @@ pub fn parse_date(s: &str) -> Option<i64> {
 
 /// `2026-12-21` as an epoch day, refusing a date the calendar does not have.
 pub fn iso_day(iso: &str) -> Option<i64> {
+    if iso.len() != 10 || !iso.is_ascii() {
+        return None;
+    }
     let day = parse_iso(iso)?;
-    (iso.len() == 10 && iso_from_day(day) == iso).then_some(day)
+    (iso_from_day(day) == iso).then_some(day)
 }
 
 /// A strike in ten-thousandths: `3.3400` and `3.34` are both 33400, `14` is
@@ -282,6 +285,7 @@ mod tests {
         assert_eq!(iso_day("2026-12-21"), Some(day));
         assert_eq!(iso_day("2026-02-30"), None);
         assert_eq!(iso_day("12-22-2026"), None);
+        assert_eq!(iso_day("2026-12-\u{e9}"), None);
 
         assert_eq!(parse_strike("3.3400"), Some(33_400));
         assert_eq!(parse_strike("3.34"), Some(33_400));

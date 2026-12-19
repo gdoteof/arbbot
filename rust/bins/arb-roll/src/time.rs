@@ -8,7 +8,7 @@ const DAY: i64 = 86_400;
 /// `2026-12-21T04:59:00Z` (a fraction of a second is allowed and dropped).
 pub fn parse_z(s: &str) -> Option<i64> {
     let b = s.as_bytes();
-    if b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[b.len() - 1] != b'Z' {
+    if !s.is_ascii() || b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[b.len() - 1] != b'Z' {
         return None;
     }
     let tail = &s[19..s.len() - 1];
@@ -66,7 +66,7 @@ mod tests {
         assert_eq!(ts, 1_797_829_140);
         assert_eq!(fmt_z(ts), "2026-12-21T04:59:00Z");
         assert_eq!(parse_z("2026-12-17T03:26:15.74603Z"), parse_z("2026-12-17T03:26:15Z"));
-        for bad in ["2026-12-21", "2026-12-21T04:59:00", "2026-12-21 04:59:00Z", "2026-02-30T00:00:00Z", "2026-12-21T24:00:00Z", "2026-12-21T04:59:00+00:00Z"] {
+        for bad in ["2026-12-21", "2026-12-21T04:59:00", "2026-12-21 04:59:00Z", "2026-02-30T00:00:00Z", "2026-12-21T24:00:00Z", "2026-12-21T04:59:00+00:00Z", "2026-12-21T04:59:00\u{e9}\u{e9}Z"] {
             assert_eq!(parse_z(bad), None, "{bad}");
         }
     }

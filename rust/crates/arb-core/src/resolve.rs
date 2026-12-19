@@ -340,6 +340,13 @@ pub fn resolve_date(rel_id: &str) -> Option<(&'static str, bool)> {
 /// `YYYY-MM-DD` for `day` with the lifetime the table's dates have, so a date
 /// read out of an id is the same type as one written in `RULES`. Each distinct
 /// day is allocated once and kept.
+/// True when `rel_id`'s date comes from the id itself and not from a row
+/// above: a pair `arb-roll` added. Such a pair has no hand-written blackout
+/// row either; its cutoff is the roller's (`roll::blackouts_path`).
+pub fn is_rolled(rel_id: &str) -> bool {
+    !RULES.iter().any(|(prefix, _, _)| rel_id.starts_with(prefix)) && crate::roll::instance(rel_id).is_some()
+}
+
 fn interned(day: i64) -> &'static str {
     static SEEN: std::sync::Mutex<std::collections::BTreeMap<i64, &'static str>> =
         std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -624,6 +631,9 @@ mod tests {
         assert_eq!(resolve_date("xvus-bbw-27jan02-song-lastchristmas"), Some(("2026-12-29", true)));
         // Not a date, or not a rolled stem: still undated.
         assert_eq!(resolve_date("xvus-gasw-26dec32-gt3p34"), None);
+        assert!(is_rolled("xvus-gasw-26dec28-gt3p34"));
+        assert!(!is_rolled("xvus-hormuz-26dec27-pk-ge9"), "a hand-added instance has its own row");
+        assert!(!is_rolled("xvus-gasw-26dec32-gt3p34") && !is_rolled("xvus-gas-26dec-on31-gt3p20"));
         assert_eq!(resolve_date("xvus-gasx-26dec28-gt3p34"), None);
         assert_eq!(past_resolve("xvus-gasw-26dec28-gt3p34", "2026-12-28"), None);
         assert_eq!(past_resolve("xvus-gasw-26dec28-gt3p34", "2026-12-29"), Some("2026-12-28"));

@@ -205,6 +205,7 @@
         "rules_primary": "If Google has the top-ranked LLM on Dec 21, 2026, then the market resolves to Yes.",
         "rules_secondary": "If two models are tied under Rank (UB), then the model with the highest Arena Score will win. If two models are still tied after that, then the model with the most votes will win. If two models are still tied after that, the model that was released earlier will win. Important information: When checking the source for this market, check the 'Remove Style Control' toggle.",
         "status": "active",
+        "subtitle": "Gemini:: Google",
         "ticker": "KXLLM1-26DEC21-GOOG"
        },
        {
@@ -213,6 +214,7 @@
         "rules_primary": "If Anthropic has the top-ranked LLM on Dec 21, 2026, then the market resolves to Yes.",
         "rules_secondary": "If two models are tied under Rank (UB), then the model with the highest Arena Score will win. If two models are still tied after that, then the model with the most votes will win. If two models are still tied after that, the model that was released earlier will win. Important information: When checking the source for this market, check the 'Remove Style Control' toggle.",
         "status": "active",
+        "subtitle": "Claude:: Anthropic",
         "ticker": "KXLLM1-26DEC21-ANTH"
        }
       ],
@@ -233,6 +235,7 @@
         "rules_primary": "If Google has the top-ranked LLM on Dec 31, 2026, then the market resolves to Yes.",
         "rules_secondary": "If two models are tied under Rank (UB), then the model with the highest Arena Score will win. If two models are still tied after that, then the model with the most votes will win. If two models are still tied after that, the model that was released earlier will win.  Important information: When checking the source for this market, check the 'Remove Style Control' toggle.",
         "status": "active",
+        "subtitle": "Gemini:: Google",
         "ticker": "KXLLM1-26DEC31-GOOG"
        }
       ],
@@ -260,6 +263,7 @@
         "rules_primary": "If Dr. Seuss' The Grinch is #1 on the Netflix Top 10 US Movie on the chart published on Dec 22, 2026, then the market resolves to Yes.",
         "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
         "status": "active",
+        "subtitle": "Dr. Seuss' The Grinch",
         "ticker": "KXNETFLIXRANKMOVIE-26DEC21-DRS"
        }
       ],
@@ -287,6 +291,7 @@
         "rules_primary": "If Bad Day is #1 on the Netflix Top 10 Global Movie on the chart published on Dec 22, 2026, then the market resolves to Yes.",
         "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
         "status": "active",
+        "subtitle": "Bad Day",
         "ticker": "KXNETFLIXRANKMOVIEGLOBAL-26DEC21-BAD"
        }
       ],
@@ -314,6 +319,7 @@
         "rules_primary": "If The Murder of JonBenét Ramsey: Limited Series is #1 on the Netflix Top 10 US Show on the chart published on Dec 22, 2026, then the market resolves to Yes.",
         "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
         "status": "active",
+        "subtitle": "The Murder of JonBenét Ramsey: Limited Series",
         "ticker": "KXNETFLIXRANKSHOW-26DEC21-THE"
        },
        {
@@ -322,6 +328,7 @@
         "rules_primary": "If Trinity: Season 1 is #1 on the Netflix Top 10 US Show on the chart published on Dec 22, 2026, then the market resolves to Yes.",
         "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
         "status": "active",
+        "subtitle": "Trinity: Season 1",
         "ticker": "KXNETFLIXRANKSHOW-26DEC21-TRI"
        }
       ],
@@ -349,6 +356,7 @@
         "rules_primary": "If Trinity: Season 1 is #1 on the Netflix Top 10 Global Show on the chart published on Dec 22, 2026, then the market resolves to Yes.",
         "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
         "status": "active",
+        "subtitle": "Trinity: Season 1",
         "ticker": "KXNETFLIXRANKSHOWGLOBAL-26DEC21-TRI"
        }
       ],
@@ -376,7 +384,26 @@
         "rules_primary": "If Feliz Navidad is Top 10 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: José Feliciano",
         "ticker": "KXRANKLISTSONGTOP10-27JAN02-FEL"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If It's Beginning To Look A Lot Like Christmas is Top 10 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "subtitle": ":: Michael Bublé",
+        "ticker": "KXRANKLISTSONGTOP10-27JAN02-ITSB"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If It's Beginning To Look A Lot Like Christmas is Top 10 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "subtitle": ":: Perry Como",
+        "ticker": "KXRANKLISTSONGTOP10-27JAN02-ITSBE"
        }
       ],
       "settlement_sources": [
@@ -403,6 +430,7 @@
         "rules_primary": "If Artificial has a Tomatometer score of above 86 on Jan 11, 2027 at 10:00 AM ET, then the market resolves to Yes.",
         "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
         "status": "active",
+        "subtitle": "Above 86",
         "ticker": "KXRT-ART-86"
        },
        {
@@ -411,6 +439,7 @@
         "rules_primary": "If Artificial has a Tomatometer score of above 89 on Jan 11, 2027 at 10:00 AM ET, then the market resolves to Yes.",
         "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
         "status": "active",
+        "subtitle": "Above 89",
         "ticker": "KXRT-ART-89"
        }
       ],
@@ -431,6 +460,7 @@
         "rules_primary": "If Pendulum has a Tomatometer score of above 45 on Jan 4, 2027 at 10:00 AM ET, then the market resolves to Yes.",
         "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
         "status": "active",
+        "subtitle": "Above 45",
         "ticker": "KXRT-PEN-45"
        },
        {
@@ -439,6 +469,7 @@
         "rules_primary": "If Pendulum has a Tomatometer score of above 50 on Jan 4, 2027 at 10:00 AM ET, then the market resolves to Yes.",
         "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
         "status": "active",
+        "subtitle": "Above 50",
         "ticker": "KXRT-PEN-50"
        },
        {
@@ -447,6 +478,7 @@
         "rules_primary": "If Pendulum has a Tomatometer score of above 55 on Jan 4, 2027 at 10:00 AM ET, then the market resolves to Yes.",
         "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
         "status": "active",
+        "subtitle": "Above 55",
         "ticker": "KXRT-PEN-55"
        }
       ],
@@ -474,6 +506,7 @@
         "rules_primary": "If GRAND THEFT AUTO VI: THE ALBUM is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: Various Artists",
         "ticker": "KXTOPALBUM-27JAN02-GRA"
        },
        {
@@ -482,6 +515,7 @@
         "rules_primary": "If Ultimate Christmas is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: Bing Crosby",
         "ticker": "KXTOPALBUM-27JAN02-ULT"
        },
        {
@@ -490,6 +524,7 @@
         "rules_primary": "If Christmas is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: Michael Bublé",
         "ticker": "KXTOPALBUM-27JAN02-CHR"
        },
        {
@@ -498,6 +533,7 @@
         "rules_primary": "If Ultimate Christmas is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: Frank Sinatra",
         "ticker": "KXTOPALBUM-27JAN02-ULTI"
        }
       ],
@@ -525,6 +561,7 @@
         "rules_primary": "If All I Want For Christmas Is You is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: Mariah Carey",
         "ticker": "KXTOPSONG-27JAN02-ALL"
        },
        {
@@ -533,23 +570,17 @@
         "rules_primary": "If Last Christmas is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
+        "subtitle": ":: Wham!",
         "ticker": "KXTOPSONG-27JAN02-LAS"
        },
        {
         "close_time": "2026-12-28T04:59:00Z",
         "exchange_index": 0,
-        "rules_primary": "If It's Beginning To Look A Lot Like Christmas is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_primary": "If Feliz Navidad is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
         "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
         "status": "active",
-        "ticker": "KXTOPSONG-27JAN02-ITSB"
-       },
-       {
-        "close_time": "2026-12-28T04:59:00Z",
-        "exchange_index": 0,
-        "rules_primary": "If It's Beginning To Look A Lot Like Christmas is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
-        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
-        "status": "active",
-        "ticker": "KXTOPSONG-27JAN02-ITSBE"
+        "subtitle": ":: José Feliciano",
+        "ticker": "KXTOPSONG-27JAN02-FEL"
        }
       ],
       "settlement_sources": [
@@ -730,6 +761,12 @@
        {
         "active": true,
         "closed": false,
+        "description": "This market will settle to Yes if Feliz Navidad by Jose Feliciano is the #1 song on the Billboard Hot 100 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1song-2027-01-02-felnav"
+       },
+       {
+        "active": true,
+        "closed": false,
         "description": "This market will settle to Yes if It's The Most Wonderful Time Of The Year by Andy Williams is the #1 song on the Billboard Hot 100 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
         "slug": "ccrc-bilbrd-1song-2027-01-02-itsmos"
        }
@@ -776,6 +813,12 @@
         "closed": false,
         "description": "This market will settle to Yes if Feliz Navidad by Jose Feliciano is ranked #1 through #10 on the Billboard Hot 100 chart dated January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).",
         "slug": "ccpc-bilbrd-top10-xmas-2027-01-02-felnav"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if It's Beginning To Look A Lot Like Christmas by Michael Buble is ranked #1 through #10 on the Billboard Hot 100 chart dated January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).",
+        "slug": "ccpc-bilbrd-top10-xmas-2027-01-02-beglok"
        }
       ],
       "slug": "bilbrd-top10-xmas-2027-01-02"

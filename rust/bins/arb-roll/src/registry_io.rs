@@ -36,24 +36,82 @@ pub struct Loaded {
     pub held: Held,
     /// Every pair that carries a `roll` block.
     pub rolled: Vec<(String, Roll)>,
+    /// Pairs whose id has the rolled shape and that carry no `roll` block: no
+    /// cutoff row can be written for them.
+    pub blockless: Vec<String>,
 }
 
 pub fn parse(text: &str) -> Result<Loaded, String> {
     let doc: Doc = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
     let mut held = Held::default();
-    let mut rolled = Vec::new();
+    let (mut rolled, mut blockless) = (Vec::new(), Vec::new());
     for r in doc.relationships {
         for l in r.legs {
             held.legs.insert((l.venue, l.market_id), r.id.clone());
         }
-        if let Some(roll) = r.roll {
-            rolled.push((r.id.clone(), roll));
+        match r.roll {
+            Some(roll) => rolled.push((r.id.clone(), roll)),
+            None if arb_core::resolve::is_rolled(&r.id) => blockless.push(r.id.clone()),
+            None => {}
         }
         if !held.ids.insert(r.id.clone()) {
             return Err(format!("{} is in the registry twice", r.id));
         }
     }
-    Ok(Loaded { text: text.to_string(), held, rolled })
+    Ok(Loaded { text: text.to_string(), held, rolled, blockless })
+}
+
+/// `s` as a single-quoted YAML scalar. Every string is written this way: the
+/// Python tools read the registry as YAML 1.1, where a bare `yes` is a boolean
+/// and a bare `2026-12-19` a date.
+fn q(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+/// Registry entries as the text appended to the file, in the file's style.
+pub fn entries_yaml(add: &[Entry]) -> String {
+    let mut o = String::new();
+    for e in add {
+        o += &format!("- id: {}\n  type: {}\n  legs:\n", q(&e.id), q(&e.kind));
+        for l in &e.legs {
+            o += &format!(
+                "  - venue: {}\n    market_id: {}\n    side: {}\n    role: {}\n",
+                q(&l.venue),
+                q(&l.market_id),
+                q(&l.side),
+                q(&l.role)
+            );
+        }
+        o += &format!(
+            "  direction: {}\n  rule_citations:\n    kalshi: {}\n    polymarket_us: {}\n  verdict: {}\n  caveats:\n",
+            q(&e.direction),
+            q(&e.rule_citations.kalshi),
+            q(&e.rule_citations.polymarket_us),
+            q(&e.verdict)
+        );
+        for c in &e.caveats {
+            o += &format!("  - {}\n", q(c));
+        }
+        o += &format!(
+            "  vetted_by: {}\n  confidence: {}\n  vetted_at: {}\n  oracle_risk: {}\n  tranche: {}\n",
+            q(&e.vetted_by),
+            q(&e.confidence),
+            q(&e.vetted_at),
+            q(&e.oracle_risk),
+            q(&e.tranche)
+        );
+        if let Some(c) = &e.category {
+            o += &format!("  category: {}\n", q(c));
+        }
+        o += &format!("  roll:\n    stop: {}\n    why: {}\n", e.roll.stop, q(&e.roll.why));
+        if !e.roll.windows.is_empty() {
+            o += "    windows:\n";
+        }
+        for w in &e.roll.windows {
+            o += &format!("    - from: {}\n      until: {}\n      why: {}\n", w.from, w.until, q(&w.why));
+        }
+    }
+    o
 }
 
 /// `text` with `add` after its last entry. Checked by reading the result back:
@@ -63,7 +121,13 @@ pub fn appended(old: &Loaded, add: &[Entry]) -> Result<String, String> {
     if !text.ends_with('\n') {
         text.push('\n');
     }
-    text.push_str(&serde_yaml::to_string(add).map_err(|e| e.to_string())?);
+    let block = entries_yaml(add);
+    // A scalar with a line break in it would read back as something else.
+    let back: Vec<Entry> = serde_yaml::from_str(&block).map_err(|e| format!("the new entries would not read back: {e}"))?;
+    if back != add {
+        return Err("the new entries would not read back as written".into());
+    }
+    text.push_str(&block);
     let new = parse(&text).map_err(|e| format!("the registry would not read back: {e}"))?;
     let want: BTreeSet<String> = old.held.ids.iter().cloned().chain(add.iter().map(|e| e.id.clone())).collect();
     if new.held.ids != want || want.len() != old.held.ids.len() + add.len() {
@@ -132,6 +196,15 @@ mod tests {
         assert_eq!(new.held.ids.len(), 4);
         assert_eq!(new.rolled.len(), 2);
         assert_eq!(new.rolled[0].1, add[0].roll);
+        // Quoted, so a YAML 1.1 reader sees strings where it would see a
+        // boolean, a date and a float.
+        for line in ["    side: 'yes'\n", "  vetted_at: '2026-12-21'\n", "  confidence: '0.95'\n", "    stop: 1798347600\n"] {
+            assert!(text.contains(line), "{line:?} not in:\n{}", &text[OLD.len()..]);
+        }
+        assert!(text.contains("polymarket_us: 'Yes if ''gas'' > $3.34 # not a comment'\n"));
+        let mut odd = entry("xvus-gasw-26dec28-gt3p37");
+        odd.caveats[0] = "two\nlines".into();
+        assert!(appended(&old, &[odd]).unwrap_err().contains("would not read back as written"));
 
         // What the engines read: the same entries, through the registry crate.
         let dir = std::env::temp_dir().join(format!("arb-roll-test-{}", std::process::id()));
@@ -154,5 +227,8 @@ mod tests {
         assert!(appended(&old, &[entry("xvus-a")]).is_err());
         assert!(appended(&old, &[entry("xvus-b"), entry("xvus-b")]).is_err());
         assert!(parse(&format!("{OLD}\n- id: xvus-a\n  legs: []\n")).is_err());
+        // A rolled-shape id somebody added by hand, with no roll block.
+        let hand = parse(&format!("{OLD}\n- id: xvus-gasw-27jan04-gt3p10\n  legs: []\n- id: xvus-hormuz-26dec27-pk-ge9\n  legs: []\n")).unwrap();
+        assert_eq!(hand.blockless, ["xvus-gasw-27jan04-gt3p10"], "a hand-added instance with a static date row is not one");
     }
 }
