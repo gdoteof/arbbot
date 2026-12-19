@@ -1527,6 +1527,8 @@ impl Engine {
                         rows.iter().find(|w| crate::maker_exit::window_holds(w, &q.rel.id, now))
                     {
                         why.insert(q.rel.id.clone(), format!("entry blackout on `{family}`: {w}"));
+                    } else if crate::maker_exit::uncovered_roll(&rows, &q.rel.id) {
+                        why.insert(q.rel.id.clone(), format!("entry blackout: {}", crate::maker_exit::UNCOVERED_ROLL));
                     }
                 }
             }
@@ -6136,6 +6138,36 @@ mod entry_blackout_tests {
         let (mut oid, mut intents) = (0u64, Vec::new());
         quoters[0].on_book(&mut cx, &fees, books, wall_now(), &mut oid, &mut intents);
         intents.iter().any(|i| matches!(i, Intent::Place(_)))
+    }
+
+    /// A pair `arb-roll` added has no hand-written row: its cutoff is its
+    /// instance's open row in the roller's file. Without that row it takes no
+    /// entry at all (the file is missing, or holds another instance's row);
+    /// with it, entries run until the cutoff.
+    #[test]
+    fn a_rolled_pair_without_its_cutoff_row_takes_no_entry() {
+        let p = scratch("rolled");
+        let roll = arb_core::roll::blackouts_path(&p.to_string_lossy());
+        let _ = (std::fs::remove_file(&p), std::fs::remove_file(&roll));
+        let id = "xvus-gasw-26nov16-gt3p10";
+        let (mut quoters, _) = quoter_and_books();
+        quoters[0].rel.id = id.into();
+        let mut eng = engine_reading(&p);
+        let row = |token: &str| format!("- family: \"-gasw-{token}-\"\n  from: 2026-11-15T05:00:00Z\n  why: AAA print\n  entries: true\n");
+
+        eng.entry_blackout_tick(&mut quoters, NOW);
+        assert!(eng.blacked_out[id].contains("no cutoff row"), "{:?}", eng.blacked_out);
+
+        std::fs::write(&roll, row("26nov16")).unwrap();
+        eng.entry_blackout_tick(&mut quoters, NOW);
+        assert!(eng.blacked_out.is_empty(), "covered, and the cutoff is nine days off: {:?}", eng.blacked_out);
+        eng.entry_blackout_tick(&mut quoters, NOW + 9.5 * 86_400.0);
+        assert!(eng.blacked_out[id].contains("AAA print"), "{:?}", eng.blacked_out);
+
+        std::fs::write(&roll, row("26nov23")).unwrap();
+        eng.entry_blackout_tick(&mut quoters, NOW);
+        assert!(eng.blacked_out[id].contains("no cutoff row"), "next week's row is not this pair's");
+        std::fs::remove_file(&roll).unwrap();
     }
 
     /// A window that has not opened changes nothing; an open one pulls what

@@ -1,0 +1,12 @@
+[Unit]
+Description=arbbot roller three times a day
+
+[Timer]
+# Local time. Kalshi lists the weekly fuel and AI markets on Monday morning,
+# Netflix on Tuesday evening, Billboard on Wednesday and Hormuz on Friday; a
+# roll restarts the trader, so it runs a few times a day and not every hour.
+# Clear of Kalshi's Thursday 03:00 ET maintenance.
+OnCalendar=*-*-* 08,14,20:40:00
+
+[Install]
+WantedBy=timers.target

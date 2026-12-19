@@ -257,10 +257,23 @@ pub fn window_holds(w: &Window, rel_id: &str, now: f64) -> bool {
     now >= *from && now < *until && rel_id.contains(family.as_str())
 }
 
+/// A pair `arb-roll` added that no open-ended row covers. Its row in the
+/// roller's file is the only thing that stops it quoting through its own
+/// reveal, so without one (the file is missing, or the pair was put in the
+/// registry by hand) it must be treated as blacked out.
+pub fn uncovered_roll(rows: &[Window], rel_id: &str) -> bool {
+    arb_core::resolve::is_rolled(rel_id)
+        && !rows.iter().any(|(family, _, until, _)| until.is_infinite() && rel_id.contains(family.as_str()))
+}
+
+pub const UNCOVERED_ROLL: &str =
+    "a rolled pair with no cutoff row in config/exit-blackouts.roll.yaml (run arb-roll --write to rebuild it)";
+
 /// `Ok` = the parsed windows; `Err` = a file that exists and cannot be
 /// trusted, which blacks out EVERY exit until fixed.
 static BLACKOUTS: Mutex<Result<Windows, String>> = Mutex::new(Ok(Vec::new()));
 
+#[cfg(test)]
 pub(super) fn parse_blackouts(text: &str) -> Result<Windows, String> {
     parse_rows(text, false)
 }
@@ -295,26 +308,33 @@ fn parse_rows(text: &str, entries_only: bool) -> Result<Windows, String> {
     Ok(out)
 }
 
-/// The `entries: true` windows in `path`, for the engine's entry blackout.
-/// Read fresh on every call. Missing is "none"; a file that exists and cannot
-/// be read or parsed is `Err`, which the caller must treat as every entry
-/// blacked out — the same fail-closed rule the exit side applies.
-pub fn read_entry_blackouts(path: &str) -> Result<Windows, String> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => parse_rows(&text, true).map_err(|e| format!("{path}: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("{path}: {e}")),
+/// The rows of the hand-written file at `path` and of the roller's file beside
+/// it (`arb_core::roll::blackouts_path`). Either one missing is "none"; either
+/// one that exists and cannot be read or parsed is `Err` for both.
+fn read_rows(path: &str, entries_only: bool) -> Result<Windows, String> {
+    let mut out = Vec::new();
+    for p in [path.to_string(), arb_core::roll::blackouts_path(path)] {
+        match std::fs::read_to_string(&p) {
+            Ok(text) => out.extend(parse_rows(&text, entries_only).map_err(|e| format!("{p}: {e}"))?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{p}: {e}")),
+        }
     }
+    Ok(out)
 }
 
-/// Re-read the blackout file. Missing is "none"; unreadable or unparseable
+/// The `entries: true` windows in `path` and the roller's file, for the
+/// engine's entry blackout. Read fresh on every call. `Err` is a file that
+/// exists and cannot be read or parsed, which the caller must treat as every
+/// entry blacked out — the same fail-closed rule the exit side applies.
+pub fn read_entry_blackouts(path: &str) -> Result<Windows, String> {
+    read_rows(path, true)
+}
+
+/// Re-read the blackout files. Missing is "none"; unreadable or unparseable
 /// fails closed.
 pub(super) fn load_blackouts(path: &str) {
-    let parsed = match std::fs::read_to_string(path) {
-        Ok(text) => parse_blackouts(&text).map_err(|e| format!("{path}: {e}")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(format!("{path}: {e}")),
-    };
+    let parsed = read_rows(path, false);
     if let Ok(mut g) = BLACKOUTS.lock() {
         *g = parsed;
     }
@@ -335,7 +355,8 @@ pub(super) fn blackout(rel_id: &str, now: f64) -> Option<String> {
         Ok(rows) => rows
             .iter()
             .find(|w| window_holds(w, rel_id, now))
-            .map(|(family, _, _, why)| format!("exit blackout on `{family}`: {why}")),
+            .map(|(family, _, _, why)| format!("exit blackout on `{family}`: {why}"))
+            .or_else(|| uncovered_roll(rows, rel_id).then(|| format!("exit blackout: {UNCOVERED_ROLL}"))),
     }
 }
 
@@ -416,6 +437,59 @@ mod tests {
         assert!(read_entry_blackouts(dir.to_str().unwrap()).is_err());
     }
 
+    /// The roller's rows hold beside the hand-written ones, its file may be
+    /// missing, and a damaged one fails closed like the other.
+    #[test]
+    fn the_rollers_file_is_read_beside_the_hand_written_one() {
+        let dir = std::env::temp_dir().join(format!("roll-blackouts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (hand, roll) = (dir.join("exit-blackouts.yaml"), dir.join("exit-blackouts.roll.yaml"));
+        let path = hand.to_str().unwrap();
+        let _ = std::fs::remove_file(&roll);
+        std::fs::write(&hand, "- family: tsla-q3\n  from: 2026-10-01T04:00:00Z\n  entries: true\n").unwrap();
+        assert_eq!(read_entry_blackouts(path).unwrap().len(), 1);
+
+        std::fs::write(&roll, "- family: \"-gasw-26dec28-\"\n  from: 2026-12-27T05:00:00Z\n  entries: true\n").unwrap();
+        let rows = read_entry_blackouts(path).unwrap();
+        assert_eq!(rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["tsla-q3", "-gasw-26dec28-"]);
+        assert!(window_holds(&rows[1], "xvus-gasw-26dec28-gt3p34", rows[1].1));
+        assert!(!window_holds(&rows[1], "xvus-njgasw-26dec28-gt3p32", rows[1].1), "another stem");
+
+        // The file as `arb-roll` writes it: its own test pins this fixture to
+        // its output, so the two programs cannot drift apart on the format.
+        std::fs::write(&roll, include_str!("../../../arb-roll/fixtures/exit-blackouts.roll.yaml")).unwrap();
+        let rows = read_entry_blackouts(path).unwrap();
+        assert_eq!(rows.len(), 11, "the hand-written row and the roller's ten");
+        let at = |iso: &str| crate::taketake::parse_iso8601_z(iso).unwrap();
+        let held = |id: &str, iso: &str| rows.iter().any(|r| window_holds(r, id, at(iso)));
+        assert!(!held("xvus-gasw-26dec21-gt3p34", "2026-12-20T04:59:59Z"));
+        assert!(held("xvus-gasw-26dec21-gt3p34", "2026-12-20T05:00:00Z"));
+        assert!(held("xvus-njgasw-26dec21-gt3p32", "2026-12-20T05:00:00Z"));
+        assert!(!held("xvus-gasw-26dec28-gt3p34", "2026-12-21T00:00:00Z"), "next week's instance is its own row");
+        // Hormuz: the Tuesday a week before, then open again until the cutoff.
+        assert!(held("xvus-hormuz-26dec29-pk-ge9", "2026-12-22T12:00:00Z"));
+        assert!(!held("xvus-hormuz-26dec29-pk-ge9", "2026-12-23T05:00:00Z"));
+        assert!(held("xvus-hormuz-26dec29-pk-ge9", "2027-06-01T00:00:00Z"), "the cutoff never lifts");
+        assert_eq!(read_rows(path, false).unwrap().len(), 11, "exits read the same rows");
+        // A rolled pair is covered by its instance's open row and by nothing else.
+        assert!(!uncovered_roll(&rows, "xvus-gasw-26dec21-gt3p34"));
+        assert!(uncovered_roll(&rows, "xvus-gasw-26dec28-gt3p34"), "next week's instance has no row yet");
+        assert!(uncovered_roll(&rows[..1], "xvus-hormuz-26dec29-pk-ge9"), "the hand-written file alone");
+        let bounded: Vec<Window> = rows.iter().filter(|r| r.2.is_finite()).cloned().collect();
+        assert!(uncovered_roll(&bounded, "xvus-hormuz-26dec29-pk-ge9"), "a bounded window is not a cutoff");
+        assert!(!uncovered_roll(&[], "xvus-hormuz-26dec27-pk-ge9"), "a hand-added pair needs no roller row");
+        assert!(!uncovered_roll(&[], "xvus-tsla-q3-deliv-q3-above-480k"));
+        std::fs::write(&roll, "# nothing rolled\n[]\n").unwrap();
+        assert_eq!(read_entry_blackouts(path).unwrap().len(), 1);
+        std::fs::write(&roll, "- family: \"-gasw-26dec28-\"\n  from: 2026-12-27T05:00:00Z\n  entries: true\n").unwrap();
+
+        std::fs::remove_file(&hand).unwrap();
+        assert_eq!(read_entry_blackouts(path).unwrap().len(), 1, "the roller's file alone");
+        std::fs::write(&roll, "- family: x\n  from: tomorrow\n").unwrap();
+        assert!(read_entry_blackouts(path).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn a_blackout_starts_at_its_instant_and_a_damaged_file_blacks_out_everything() {
         let _g = super::super::test_serial();
@@ -423,6 +497,11 @@ mod tests {
         assert!(blackout("xvus-tsla-q3-deliv-q3-above-480k", 99.0).is_none());
         assert!(blackout("xvus-tsla-q3-deliv-q3-above-480k", 100.0).is_some());
         assert!(blackout("xvus-nobel-peace-26-unrwa", 100.0).is_none());
+        // A rolled pair with no cutoff row rests no exit, whatever the clock says.
+        assert!(blackout("xvus-gasw-26dec28-gt3p34", 0.0).unwrap().contains("no cutoff row"));
+        set_blackouts(Ok(vec![("-gasw-26dec28-".into(), 500.0, f64::INFINITY, "AAA".into())]));
+        assert!(blackout("xvus-gasw-26dec28-gt3p34", 0.0).is_none());
+        assert!(blackout("xvus-gasw-26dec28-gt3p34", 500.0).unwrap().contains("AAA"));
         set_blackouts(Err("bad yaml".into()));
         assert!(blackout("xvus-nobel-peace-26-unrwa", 0.0).is_some());
         set_blackouts(Ok(Vec::new()));

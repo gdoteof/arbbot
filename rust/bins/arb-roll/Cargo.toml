@@ -1,0 +1,15 @@
+[package]
+name = "arb-roll"
+version = "0.1.0"
+edition = "2021"
+
+[lints]
+workspace = true
+
+[dependencies]
+arb-core = { path = "../../crates/arb-core" }
+arb-registry = { path = "../../crates/arb-registry" }
+arb-venue = { path = "../../crates/arb-venue" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = "0.9"

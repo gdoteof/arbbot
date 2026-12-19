@@ -1,0 +1,10 @@
+[Unit]
+Description=arbbot roller (new instances of the recurring market families -> registry, then restart recorder and trader)
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/claude/arbbot
+Nice=10
+# A roll waits on two restarts: up to 5 minutes for the recorder, 10 for the trader.
+TimeoutStartSec=30min
+ExecStart=%h/claude/arbbot/scripts/roll.sh

@@ -2454,6 +2454,22 @@ async fn main() {
     // the maker APR hurdle floats with the utilization this view holds.
     let risk = (!bench).then(|| build_risk_view(&args, &mut quoters, &rel_meta, &ledger));
     let policy = install_policy(&args, &mut quoters, risk.as_deref());
+    // Pairs `arb-roll` added take their entry cutoff from the roller's blackout
+    // file. `scripts/roll.sh` waits for this line: a build that does not print
+    // it does not read that file, and must not be left running rolled pairs.
+    if !bench {
+        let rolled: Vec<&str> =
+            quoters.iter().map(|q| q.rel.id.as_str()).filter(|id| arb_core::resolve::is_rolled(id)).collect();
+        let uncovered = match maker_exit::read_entry_blackouts(&args.exit_blackouts) {
+            Ok(rows) => rolled.iter().filter(|id| maker_exit::uncovered_roll(&rows, id)).count(),
+            Err(_) => rolled.len(),
+        };
+        eprintln!(
+            "[roll] {} rolled pair(s), {uncovered} without a cutoff row in {} (those take no entries)",
+            rolled.len(),
+            arb_core::roll::blackouts_path(&args.exit_blackouts),
+        );
+    }
     eprintln!(
         "arb-trader up: {} quoters, {} markets, mode={}",
         quoters.len(),

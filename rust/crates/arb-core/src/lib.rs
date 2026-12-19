@@ -14,4 +14,5 @@ pub mod model;
 pub mod quoter;
 pub mod price_grid;
 pub mod resolve;
+pub mod roll;
 pub mod risk;

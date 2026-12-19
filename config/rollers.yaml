@@ -1,0 +1,586 @@
+# Recurring market families that `arb-roll` adds a new instance of by itself.
+#
+# An entry is the record of somebody reading both venues' rules for one
+# instance and finding them the same contract. `rules` is that text with the
+# parts that change each time cut out as holes:
+#
+#   {date}    the date the rule turns on, as the venue writes it
+#   {date0}   the first day of a period that ends on {date}
+#   {strike}  a number
+#   {name}    a title or a company; two venues' names pair when they are the
+#             same letters and digits
+#   {artist}  who a title is by; Kalshi's rule text leaves it out, so it is read
+#             from the market's `subtitle` field (see `kalshi.subtitle`)
+#   anything else is skipped
+#
+# A market is paired only if BOTH venues' full text is the template word for
+# word (runs of whitespace and curly quotes aside) and date, strike and name
+# agree. A reworded rule is never paired: it is flagged for a person, and the
+# fix is to read the new text and, if it is still the same contract, update
+# the template here.
+#
+#   key                        what follows `xvus-<stem>-<resolve date>-` in the id
+#   pmus_strike_minus_kalshi   1 where PM-US asks "at least N" and Kalshi "above N-1"
+#   resolves_days_after_date   the day the figure is published, relative to {date}
+#   entries_stop               `midnight`: 00:00 ET on the day Kalshi stops trading;
+#                              `24h`: that long before Kalshi stops trading
+#   windows                    earlier reveals that move the family without deciding it
+#
+# To revoke a rolled pair, set its registry verdict to `rejected` and leave the
+# entry in place. A deleted entry frees its two markets, and the next run pairs
+# them again.
+#
+# The stem must be listed in `arb_core::roll::STEMS`; the Kalshi series must
+# have a maker-fee row in `arb_core::fees`. Budgets are the stem's row in
+# config/topics.yaml.
+
+families:
+  # ---- AAA weekly fuel prices: opens Monday for the next Monday ----
+  - stem: gasw
+    key: "gt{strike}"
+    kalshi:
+      series: KXAAAGASW
+      rules: >-
+        If average regular gas prices for United States are strictly greater than ${strike}
+        on {date} according to AAA, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: usgas-week-
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of regular gas is
+          greater than ${strike} for {date}. Outcome sourced from AAA. This market settles
+          based on the US national average gas prices published daily by AAA at
+          https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00
+          AM ET on that date, provided the price has been updated for that date. If the price
+          has not been updated at that time, the first price updated for that date will be
+          used. If the price for the specified date has not been published within 3 calendar
+          days (ET) of that date, this market will settle to No. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: midnight
+    why: AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-19"
+    caveats:
+      - Same AAA national average regular price for the date in the id, same strike, strictly above on both.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is
+        not published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET the day before the figure and PM-US trades on.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: njgasw
+    key: "gt{strike}"
+    kalshi:
+      series: KXAAAGASWNJ
+      rules: >-
+        If average regular gas prices for New Jersey are strictly greater than ${strike} on
+        {date} according to AAA, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: njgas-week-
+      rules:
+        - >-
+          This market will settle to Yes if the New Jersey average price of regular gas is
+          greater than ${strike} for {date}. Outcome sourced from AAA. This market settles
+          based on the New Jersey average gas prices published daily by AAA at
+          https://gasprices.aaa.com/?state=NJ. Each date's price is used as published by AAA
+          at 10:00 AM ET on that date, provided the price has been updated for that date. If
+          the price has not been updated at that time, the first price updated for that date
+          will be used. If the price for the specified date has not been published within 3
+          calendar days (ET) of that date, this market will settle to No. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: midnight
+    why: AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-19"
+    caveats:
+      - Same AAA New Jersey average regular price for the date in the id, same strike, strictly above on both.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is
+        not published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET the day before the figure and PM-US trades on.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: dslw
+    key: "gt{strike}"
+    kalshi:
+      series: KXDIESELW
+      # The text says only "the Diesel Price", so the event must name AAA as its source.
+      source: https://gasprices.aaa.com/
+      rules: >-
+        If the Diesel Price on {date} is above ${strike}, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: usdsl-week-
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of diesel is greater
+          than ${strike} for {date}. Outcome sourced from AAA. This market settles based on the
+          US national average diesel prices published daily by AAA at
+          https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00
+          AM ET on that date, provided the price has been updated for that date. If the price
+          has not been updated at that time, the first price updated for that date will be
+          used. If the price for the specified date has not been published within 3 calendar
+          days (ET) of that date, this market will settle to No. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: midnight
+    why: AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-19"
+    caveats:
+      - >-
+        Same AAA national average diesel price for the date in the id, same strike, strictly
+        above on both. Kalshi's text says 'the Diesel Price'; its event names AAA as the source.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is
+        not published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET the day before the figure and PM-US trades on.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  # ---- Strait of Hormuz transit calls: opens Friday for the week after next ----
+  - stem: hormuz
+    key: "wk-ge{strike}"
+    kalshi:
+      series: KXHORMUZWEEKLY
+      rules: >-
+        If the number of transit calls through the Strait of Hormuz as reported by the IMF
+        PortWatch is above {strike} from {date0} to {date}, then the market resolves to Yes.
+      rules_secondary: "The total is calculated by summing daily counts from {date0} to {date}."
+    pmus:
+      tag: geopolitics
+      event_prefix: hormuz-week-
+      rules:
+        - >-
+          This market will settle to Yes if the total number of transit calls through the
+          Strait of Hormuz from {date0} to {date}, according to IMF PortWatch, is at least
+          {strike}. Outcome sourced from IMF PortWatch
+          (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).
+          The total is the sum of the daily figures for every date in the period. Daily
+          figures are the total transit calls by container, dry bulk, roll-on/roll-off,
+          general cargo, and tanker ships that IMF PortWatch publishes for each date. The
+          market settles once IMF PortWatch publishes data for every date in the period.
+          For full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf
+    pmus_strike_minus_kalshi: 1
+    resolves_days_after_date: 2
+    entries_stop: midnight
+    why: IMF PortWatch publishes the week on Tuesday morning; Kalshi closes at 10:00 ET
+    windows:
+      - days_before_resolve: 7
+        hours: 24
+        why: the PortWatch release a week earlier can carry the first day of this period, and a single day settles the peak strikes
+    confidence: "0.93"
+    oracle_risk: low
+    read_on: "2026-12-19"
+    caveats:
+      - >-
+        Same figure: the sum of IMF PortWatch daily transit calls through the Strait of Hormuz
+        over the same Monday-to-Sunday week. PM-US's 'at least N' is Kalshi's 'above N-1',
+        whole ships.
+      - >-
+        RESIDUAL, off-path: PM-US lists the five ship types it sums; Kalshi says only 'as
+        reported by the IMF PortWatch'. PortWatch revises past days, and neither text says
+        which vintage counts.
+      - >-
+        TIMING: PortWatch publishes on Tuesday morning. config/exit-blackouts.roll.yaml stops
+        entries from 00:00 ET that Tuesday, and for the Tuesday a week before.
+
+  - stem: hormuz
+    key: "pk-ge{strike}"
+    kalshi:
+      series: KXHORMUZPEAK
+      rules: >-
+        If the highest single-day number of transit calls through the Strait of Hormuz as
+        reported by the IMF PortWatch is above {strike} from {date0} to {date}, then the
+        market resolves to Yes.
+      rules_secondary: >-
+        The Expiration Value is determined by identifying the highest single-day count from
+        {date0} to {date}.
+    pmus:
+      tag: geopolitics
+      event_prefix: hormuz-highw-
+      rules:
+        - >-
+          This market will settle to Yes if the number of transit calls through the Strait of
+          Hormuz on any single date from {date0} to {date}, according to IMF PortWatch, is at
+          least {strike}. Outcome sourced from IMF PortWatch
+          (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).
+          Daily figures are the total transit calls by container, dry bulk,
+          roll-on/roll-off, general cargo, and tanker ships that IMF PortWatch publishes for
+          each date. The market settles as soon as a qualifying daily figure is published, or
+          once data for the final date is published with no qualifying figure.
+          For full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf
+    pmus_strike_minus_kalshi: 1
+    resolves_days_after_date: 2
+    entries_stop: midnight
+    why: IMF PortWatch publishes the week on Tuesday morning; Kalshi closes at 10:00 ET
+    windows:
+      - days_before_resolve: 7
+        hours: 24
+        why: the PortWatch release a week earlier can carry the first day of this period, and a single day settles the peak strikes
+    confidence: "0.93"
+    oracle_risk: low
+    read_on: "2026-12-19"
+    caveats:
+      - >-
+        Same figure: the highest single-day IMF PortWatch count of transit calls through the
+        Strait of Hormuz in the same Monday-to-Sunday week. PM-US's 'at least N' is Kalshi's
+        'above N-1', whole ships.
+      - >-
+        RESIDUAL, off-path: PM-US lists the five ship types it counts; Kalshi says only 'as
+        reported by the IMF PortWatch'. PortWatch revises past days, and neither text says
+        which vintage counts.
+      - >-
+        TIMING: PortWatch publishes on Tuesday morning and PM-US settles as soon as a
+        qualifying day is published. config/exit-blackouts.roll.yaml stops entries from 00:00
+        ET that Tuesday, and for the Tuesday a week before.
+
+  # ---- Netflix weekly No. 1: opens Tuesday evening for the next Tuesday ----
+  - stem: nflx
+    key: "movus-{name}"
+    kalshi:
+      series: KXNETFLIXRANKMOVIE
+      rules: >-
+        If {name} is #1 on the Netflix Top 10 US Movie on the chart published on {date}, then
+        the market resolves to Yes.
+      rules_secondary: &netflix_secondary >-
+        The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59
+        PM ET the day before. The chart published on {date} will be for the week ending the
+        previous Sunday.
+        This market and these products have not been endorsed by Netflix. Any references to
+        Netflix, or any associated marks are descriptive only and do not indicate an
+        endorsement of this product or any affiliation between Netflix and Kalshi.
+    pmus:
+      tag: tv-movies
+      event_prefix: ntflx-1movus-
+      rules:
+        - >-
+          This market will settle to Yes if {name} is #1 on the Netflix Top 10 Movies in
+          United States chart published on {date}. Outcome sourced from Netflix
+          (https://www.netflix.com/tudum/top10/united-states).
+          Netflix charts are updated on Tuesdays, reflecting viewership from the previous
+          week (Monday-Sunday).
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf
+    entries_stop: midnight
+    why: &netflix_why Netflix publishes the weekly Top 10 on Tuesday; Kalshi stops trading at 23:59 ET on Monday and PM-US trades on
+    confidence: "0.93"
+    oracle_risk: low
+    category: culture
+    read_on: "2026-12-19"
+    caveats: &netflix_caveats
+      - >-
+        Same chart: No. 1 on the Netflix Top 10 list published on the date in the id, for the
+        week ending the Sunday before. Titles are paired when both venues spell them alike.
+      - >-
+        RESIDUAL, off-path: a tie pays $1 divided by the number tied on PM-US; Kalshi's text
+        does not address one.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET the day before the chart and PM-US trades on
+        until it. config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: nflx
+    key: "movgl-{name}"
+    kalshi:
+      series: KXNETFLIXRANKMOVIEGLOBAL
+      rules: >-
+        If {name} is #1 on the Netflix Top 10 Global Movie on the chart published on {date},
+        then the market resolves to Yes.
+      rules_secondary: *netflix_secondary
+    pmus:
+      tag: tv-movies
+      event_prefix: ntflx-1movglbl-
+      rules:
+        - >-
+          This market will settle to Yes if {name} is #1 on the Netflix Global Top 10 Movies
+          (English) chart published on {date}. Outcome sourced from Netflix
+          (https://www.netflix.com/tudum/top10).
+          Netflix charts are updated on Tuesdays, reflecting viewership from the previous
+          week (Monday-Sunday).
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf
+    entries_stop: midnight
+    why: *netflix_why
+    confidence: "0.93"
+    oracle_risk: low
+    category: culture
+    read_on: "2026-12-19"
+    caveats: *netflix_caveats
+
+  - stem: nflx
+    key: "shwus-{name}"
+    kalshi:
+      series: KXNETFLIXRANKSHOW
+      rules: >-
+        If {name} is #1 on the Netflix Top 10 US Show on the chart published on {date}, then
+        the market resolves to Yes.
+      rules_secondary: *netflix_secondary
+    pmus:
+      tag: tv-movies
+      event_prefix: ntflx-1shwus-
+      rules:
+        - >-
+          This market will settle to Yes if {name} is #1 on the Netflix Top 10 Shows in United
+          States chart published on {date}. Outcome sourced from Netflix
+          (https://www.netflix.com/tudum/top10/united-states/tv).
+          Netflix charts are updated on Tuesdays, reflecting viewership from the previous
+          week (Monday-Sunday).
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf
+    entries_stop: midnight
+    why: *netflix_why
+    confidence: "0.93"
+    oracle_risk: low
+    category: culture
+    read_on: "2026-12-19"
+    caveats: *netflix_caveats
+
+  - stem: nflx
+    key: "shwgl-{name}"
+    kalshi:
+      series: KXNETFLIXRANKSHOWGLOBAL
+      rules: >-
+        If {name} is #1 on the Netflix Top 10 Global Show on the chart published on {date},
+        then the market resolves to Yes.
+      rules_secondary: *netflix_secondary
+    pmus:
+      tag: tv-movies
+      event_prefix: ntflx-1shwglbl-
+      rules:
+        - >-
+          This market will settle to Yes if {name} is #1 on the Netflix Global Top 10 Shows
+          (English) chart published on {date}. Outcome sourced from Netflix
+          (https://www.netflix.com/tudum/top10/tv).
+          Netflix charts are updated on Tuesdays, reflecting viewership from the previous
+          week (Monday-Sunday).
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf
+    entries_stop: midnight
+    why: *netflix_why
+    confidence: "0.93"
+    oracle_risk: low
+    category: culture
+    read_on: "2026-12-19"
+    caveats: *netflix_caveats
+
+  # ---- Billboard weekly charts: opens Wednesday for the chart after next ----
+  - stem: bbw
+    key: "song-{name}"
+    kalshi:
+      series: KXTOPSONG
+      # The rule text is the same for two albums of one title; the artist tells them apart.
+      subtitle: ":: {artist}"
+      rules: >-
+        If {name} is #1 on the Billboard Hot 100 chart for the Week of {date}, then the market
+        resolves to Yes.
+      rules_secondary: &billboard_secondary >-
+        Tied rankings shall be resolved using the publisher's official tie-breaking
+        methodology; if none exists, all tied entities share the highest rank among them. If
+        multiple candidates are tied for a given rank, then their Contracts will resolve to
+        $1/(the number of candidates tied), rounded down.
+        This market and these products have not been endorsed by Billboard. Any references to
+        "Billboard", the "Hot 100," or any other associated marks are descriptive only, and
+        do not indicate an endorsement of this product or any affiliation between Billboard
+        and Kalshi.
+    pmus:
+      tag: music-charts
+      event_prefix: bilbrd-1song-
+      rules:
+        - >-
+          This market will settle to Yes if {name} by {artist} is the #1 song on the Billboard
+          Hot 100 chart dated Week of {date}. Outcome sourced from Billboard.
+          Billboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted
+          release schedules on some holiday weeks), reflecting data from the previous week
+          (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming
+          Saturday).
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf
+    resolves_days_after_date: -4
+    entries_stop: midnight
+    why: &billboard_why the Billboard charts come out on Tuesday; Kalshi stops trading at 23:59 ET on the Sunday before
+    windows: &billboard_windows
+      - days_before_resolve: 9
+        hours: 72
+        why: the previous week's Billboard charts come out and move this week's; Sunday to Wednesday
+    confidence: "0.88"
+    oracle_risk: medium
+    category: culture
+    read_on: "2026-12-19"
+    caveats: &billboard_caveats
+      - >-
+        Same chart: No. 1 on the Billboard chart dated the Saturday after the date in the id.
+        A tie pays $1 divided by the number tied, rounded down, on both.
+      - >-
+        Title and artist agree on both venues. Kalshi's rule text names the title only; its
+        artist is the market's subtitle, which is what tells two works of one title apart.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET on the Sunday before the chart.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that Sunday, and from
+        Sunday to Wednesday of the week before.
+
+  - stem: bbw
+    key: "album-{name}"
+    kalshi:
+      series: KXTOPALBUM
+      # The rule text is the same for two albums of one title; the artist tells them apart.
+      subtitle: ":: {artist}"
+      rules: >-
+        If {name} is #1 on the Billboard 200 chart for the Week of {date}, then the market
+        resolves to Yes.
+      rules_secondary: *billboard_secondary
+    pmus:
+      tag: music-charts
+      event_prefix: bilbrd-1album-
+      rules:
+        - >-
+          This market will settle to Yes if {name} by {artist} is the #1 album on the
+          Billboard 200 chart dated Week of {date}. Outcome sourced from Billboard.
+          Billboard typically updates the Billboard 200 chart each Tuesday (with adjusted
+          release schedules on some holiday weeks), reflecting data from the previous week
+          (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming
+          Saturday).
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf
+    resolves_days_after_date: -4
+    entries_stop: midnight
+    why: *billboard_why
+    windows: *billboard_windows
+    confidence: "0.88"
+    oracle_risk: medium
+    category: culture
+    read_on: "2026-12-19"
+    caveats: *billboard_caveats
+
+  - stem: bbw
+    key: "top10-{name}"
+    kalshi:
+      series: KXRANKLISTSONGTOP10
+      # The rule text is the same for two albums of one title; the artist tells them apart.
+      subtitle: ":: {artist}"
+      rules: >-
+        If {name} is Top 10 on the Billboard Hot 100 chart for the Week of {date}, then the
+        market resolves to Yes.
+      rules_secondary: *billboard_secondary
+    pmus:
+      tag: music-charts
+      event_prefix: bilbrd-top10-xmas-
+      rules:
+        - >-
+          This market will settle to Yes if {name} by {artist} is ranked #1 through #10 on the
+          Billboard Hot 100 chart dated {date}. Outcome sourced from Billboard.
+          Billboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted
+          release schedules on some holiday weeks), reflecting data from the previous week
+          (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming
+          Saturday).
+    resolves_days_after_date: -4
+    entries_stop: midnight
+    why: *billboard_why
+    windows: *billboard_windows
+    confidence: "0.88"
+    oracle_risk: medium
+    category: culture
+    read_on: "2026-12-19"
+    caveats:
+      - Same chart; ranked 1 to 10 on the Billboard Hot 100 dated the Saturday after the date in the id.
+      - >-
+        Title and artist agree on both venues. Kalshi's rule text names the title only; its
+        artist is the market's subtitle, which is what tells two recordings of one title apart.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET on the Sunday before the chart.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that Sunday, and from
+        Sunday to Wednesday of the week before.
+
+  # ---- Top AI lab on the Arena text leaderboard: opens Monday for the next Monday ----
+  - stem: bestaiwk
+    key: "{name}"
+    kalshi:
+      series: KXLLM1
+      rules: "If {name} has the top-ranked LLM on {date}, then the market resolves to Yes."
+      rules_secondary: >-
+        If two models are tied under Rank (UB), then the model with the highest Arena Score
+        will win. If two models are still tied after that, then the model with the most votes
+        will win. If two models are still tied after that, the model that was released earlier
+        will win. Important information: When checking the source for this market, check the
+        'Remove Style Control' toggle.
+    pmus:
+      tag: ai-rankings
+      event_prefix: company1-wk-
+      rules:
+        - >-
+          This market will settle to Yes if {name} is ranked #1 by Lab Rank on the Arena AI
+          Text Arena (Overall) leaderboard on {date} at 12:00 PM ET (Style Control Off).
+          Outcome sourced from Arena AI.
+          The ranking is determined by the "Lab Rank" column of the Arena AI Text Arena
+          overall leaderboard, with the "Labs" view selected and Style Control toggled off
+          (https://arena.ai/leaderboard/text/overall-no-style-control?rankBy=labs).
+          If multiple companies are tied on Lab Rank, the company whose highest-ranked model
+          has the highest Score (including any underlying, unrounded values reflected in the
+          data below the leaderboard) will be considered ranked higher. If a tie remains, the
+          company whose name, as listed in this market, comes first in alphabetical order
+          will be considered ranked higher.
+          For full rules, see: https://polymarketexchange.com/files/product-terms/AIMRC.pdf
+    entries_stop: midnight
+    why: Kalshi stops trading at 10:00 ET on the day; PM-US trades on past its 12:00 ET snapshot
+    confidence: "0.85"
+    oracle_risk: medium
+    read_on: "2026-12-19"
+    caveats:
+      - >-
+        Both resolve on the COMPANY whose model tops the Arena text leaderboard on the date in
+        the id, style control off on both; Kalshi's model names are display labels.
+      - >-
+        RESIDUAL: snapshot instants differ by about 2h. PM-US fixes 12:00 ET; Kalshi says 'on'
+        the date and closes at 10:00 ET.
+      - >-
+        RESIDUAL, off-path: PM-US reads the Lab Rank column and Kalshi the model Rank (UB);
+        both break a tie on Arena Score, and differ only after an exact score tie.
+      - "TIMING: config/exit-blackouts.roll.yaml stops entries from 00:00 ET on the date."
+
+  # ---- Rotten Tomatoes score on the Monday after wide release: one event per film ----
+  - stem: rt
+    key: "{film}-ge{strike}"
+    kalshi:
+      series: KXRT
+      rules: >-
+        If {name} has a Tomatometer score of above {strike} on {date} at 10:00 AM ET, then the
+        market resolves to Yes.
+      rules_secondary: >-
+        The "Fresh!" and "Certified Fresh!" subtitles are meant for illustrative purposes
+        only. The Tomatometer score must be above the strike value to resolve as YES (for
+        example, a score of 75 would resolve "Above 75" as No.) The market will be determined
+        the Monday after wide release at 10:00 AM ET.
+        This market and these products have not been endorsed by Rotten Tomatoes. Any
+        references to Rotten Tomatoes or any associated marks are descriptive only and do not
+        indicate an endorsement of this product or any affiliation between Rotten Tomatoes
+        and Kalshi.
+    pmus:
+      tag: rotten-tomatoes
+      event_prefix: t-
+      film: true
+      rules:
+        - >-
+          This market will settle to Yes if {name} has a Rotten Tomatoes Tomatometer score of
+          {strike} or more on {date} at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.
+        # Names no date: the reading day is the one in the event's slug.
+        - >-
+          This market will settle to Yes if {name} has a Rotten Tomatoes Tomatometer score of
+          {strike} or more on the Monday following wide release at 10:00 AM ET. Outcome
+          sourced from Rotten Tomatoes.
+    pmus_strike_minus_kalshi: 1
+    entries_stop: 24h
+    why: both venues read the Tomatometer at 10:00 ET on the date in the id; the last 24 hours, when one review can cross a strike
+    confidence: "0.93"
+    oracle_risk: medium
+    read_on: "2026-12-19"
+    caveats:
+      - >-
+        Same reading: the Rotten Tomatoes Tomatometer at 10:00 ET on the Monday in the id.
+        PM-US 'N or more' is Kalshi 'above N-1'; the score is a whole number.
+      - >-
+        LIVE INFORMATION: the score moves with every review until the reading. Rolled on
+        Geoff's instruction of 2026-12-19; config/exit-blackouts.roll.yaml stops entries for
+        the last 24 hours. A review embargo that has not lifted yet is NOT covered: add a
+        bounded row to config/exit-blackouts.yaml when one is known.
+      - >-
+        RESIDUAL, off-path: both venues say 'the Monday after wide release'; if a release
+        date moved, the two could read on different days.

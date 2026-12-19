@@ -1,0 +1,54 @@
+# Written by arb-roll and rebuilt from config/registry.yaml on every run: do not edit.
+# One open row per rolled instance, and a bounded row for each earlier reveal.
+
+- family: "-bbw-26dec29-"
+  from: 2026-12-20T05:00:00Z
+  until: 2026-12-23T05:00:00Z
+  why: "the previous week's Billboard charts come out and move this week's; Sunday to Wednesday"
+  entries: true
+
+- family: "-bbw-26dec29-"
+  from: 2026-12-27T05:00:00Z
+  why: "the Billboard charts come out on Tuesday; Kalshi stops trading at 23:59 ET on the Sunday before"
+  entries: true
+
+- family: "-bestaiwk-26dec21-"
+  from: 2026-12-21T05:00:00Z
+  why: "Kalshi stops trading at 10:00 ET on the day; PM-US trades on past its 12:00 ET snapshot"
+  entries: true
+
+- family: "-dslw-26dec21-"
+  from: 2026-12-20T05:00:00Z
+  why: "AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET and PM-US trades on"
+  entries: true
+
+- family: "-gasw-26dec21-"
+  from: 2026-12-20T05:00:00Z
+  why: "AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET and PM-US trades on"
+  entries: true
+
+- family: "-hormuz-26dec29-"
+  from: 2026-12-22T05:00:00Z
+  until: 2026-12-23T05:00:00Z
+  why: "the PortWatch release a week earlier can carry the first day of this period, and a single day settles the peak strikes"
+  entries: true
+
+- family: "-hormuz-26dec29-"
+  from: 2026-12-29T05:00:00Z
+  why: "IMF PortWatch publishes the week on Tuesday morning; Kalshi closes at 10:00 ET"
+  entries: true
+
+- family: "-nflx-26dec22-"
+  from: 2026-12-21T05:00:00Z
+  why: "Netflix publishes the weekly Top 10 on Tuesday; Kalshi stops trading at 23:59 ET on Monday and PM-US trades on"
+  entries: true
+
+- family: "-njgasw-26dec21-"
+  from: 2026-12-20T05:00:00Z
+  why: "AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET and PM-US trades on"
+  entries: true
+
+- family: "-rt-27jan11-"
+  from: 2027-01-10T15:00:00Z
+  why: "both venues read the Tomatometer at 10:00 ET on the date in the id; the last 24 hours, when one review can cross a strike"
+  entries: true
