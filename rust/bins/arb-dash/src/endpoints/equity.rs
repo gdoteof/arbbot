@@ -12,11 +12,16 @@
 //! rather than by calendar date needs no timezone. Venue credits are not
 //! netted; they are income. If the history cannot be read, nothing is netted
 //! and the response says why.
+//!
+//! `series` is every readable sample in time order, for the chart, with the
+//! capital paid in by each one so that profit can be drawn without the deposit
+//! steps.
 use crate::endpoints::capital::number;
 use crate::Args;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+#[derive(Clone, Copy)]
 struct Sample {
     at: u64,
     kalshi: f64,
@@ -43,10 +48,14 @@ fn sample(v: &Value) -> Option<(String, Sample)> {
 /// `flows`: (epoch seconds, capital in USD; negative = withdrawal).
 fn build(text: &str, flows: &[(i64, f64)]) -> Value {
     let mut days: BTreeMap<String, Vec<Sample>> = BTreeMap::new();
+    let mut all = Vec::new();
     let mut unreadable = 0;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         match serde_json::from_str::<Value>(line).ok().as_ref().and_then(sample) {
-            Some((day, s)) => days.entry(day).or_default().push(s),
+            Some((day, s)) => {
+                days.entry(day).or_default().push(s);
+                all.push(s);
+            }
             None => unreadable += 1,
         }
     }
@@ -67,7 +76,7 @@ fn build(text: &str, flows: &[(i64, f64)]) -> Value {
             .map(|(_, usd)| usd)
             .sum();
         rows.push(json!({
-            "day": day, "samples": ss.len(), "close_at": last.at,
+            "day": day, "samples": ss.len(), "open_at": first.at, "close_at": last.at,
             "open_usd": open, "close_usd": close, "low_usd": low, "high_usd": high,
             "kalshi_usd": last.kalshi, "polymarket_us_usd": last.pmus,
             "deposits_usd": deposits,
@@ -78,7 +87,34 @@ fn build(text: &str, flows: &[(i64, f64)]) -> Value {
         prev_close = Some(close);
         prev_close_at = Some(last.at);
     }
-    json!({"days": rows, "unreadable": unreadable})
+    json!({"days": rows, "series": series(all, flows), "unreadable": unreadable})
+}
+
+/// The samples as parallel arrays, rounded to the cent. `capital_in_usd[i]` is
+/// every flow up to `t[i]`, including those before the first sample, so equity
+/// minus it is the profit since funding at that instant.
+fn series(mut samples: Vec<Sample>, flows: &[(i64, f64)]) -> Value {
+    let cents = |usd: f64| (usd * 100.).round() / 100.;
+    samples.sort_by_key(|s| s.at);
+    let mut flows = flows.to_vec();
+    flows.sort_by_key(|f| f.0);
+    let (mut paid_in, mut next) = (0., 0);
+    let capital_in: Vec<f64> = samples
+        .iter()
+        .map(|s| {
+            while next < flows.len() && flows[next].0 <= s.at as i64 {
+                paid_in += flows[next].1;
+                next += 1;
+            }
+            cents(paid_in)
+        })
+        .collect();
+    json!({
+        "t": samples.iter().map(|s| s.at).collect::<Vec<_>>(),
+        "kalshi_usd": samples.iter().map(|s| cents(s.kalshi)).collect::<Vec<_>>(),
+        "polymarket_us_usd": samples.iter().map(|s| cents(s.pmus)).collect::<Vec<_>>(),
+        "capital_in_usd": capital_in,
+    })
 }
 
 pub fn json(a: &Args) -> String {
@@ -96,6 +132,9 @@ pub fn json(a: &Args) -> String {
     match std::fs::read_to_string(&path) {
         Ok(text) => {
             let mut v = build(&text, &flows);
+            if funding_error.is_some() {
+                v["series"]["capital_in_usd"] = Value::Null;
+            }
             v["deposits_error"] = json!(funding_error);
             v.to_string()
         }
@@ -155,6 +194,25 @@ mod tests {
         assert_eq!(days[0]["change_usd"], 5.);
         assert_eq!(days[1]["deposits_usd"], 999.5);
         assert!((days[1]["change_usd"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+    }
+
+    /// A flow before the first sample is capital already in; one between two
+    /// samples steps the capital, not the profit.
+    #[test]
+    fn the_series_is_every_sample_in_time_order_with_the_capital_paid_in_by_then() {
+        let text = [
+            line(300, "2026-10-22", "1255.004", "850"),
+            line(100, "2026-10-21", "250", "850"),
+            line(200, "2026-10-21", "255", "850"),
+        ]
+        .join("\n");
+        let d = build(&text, &[(250, 1000.), (50, 400.)]);
+        let s = &d["series"];
+        assert_eq!(s["t"], json!([100, 200, 300]));
+        assert_eq!(s["kalshi_usd"], json!([250., 255., 1255.]));
+        assert_eq!(s["polymarket_us_usd"], json!([850., 850., 850.]));
+        assert_eq!(s["capital_in_usd"], json!([400., 400., 1400.]));
+        assert_eq!(d["days"][1]["open_at"], 300);
     }
 
     #[test]
