@@ -1,0 +1,927 @@
+{
+ "kalshi": {
+  "KXAAAGASW": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXAAAGASW-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.1800 on Dec 21, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASW-26DEC21-3.1800"
+       },
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.3400 on Dec 21, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASW-26DEC21-3.3400"
+       },
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.3600 on Dec 21, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASW-26DEC21-3.3600"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXAAAGASWNJ": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXAAAGASWNJ-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for New Jersey are strictly greater than $3.3200 on Dec 21, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASWNJ-26DEC21-3.3200"
+       },
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for New Jersey are strictly greater than $3.3400 on Dec 21, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASWNJ-26DEC21-3.3400"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/?state=NJ"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXDIESELW": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXDIESELW-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Diesel Price on December 21, 2026 is above $4.84, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXDIESELW-26DEC21-T4.84"
+       },
+       {
+        "close_time": "2026-12-21T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Diesel Price on December 21, 2026 is above $5.04, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXDIESELW-26DEC21-T5.04"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXHORMUZPEAK": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXHORMUZPEAK-26DEC27",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-29T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the highest single-day number of transit calls through the Strait of Hormuz as reported by the IMF PortWatch is above 3 from Dec 21, 2026 to Dec 27, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Expiration Value is determined by identifying the highest single-day count from Dec 21, 2026 to Dec 27, 2026.",
+        "status": "active",
+        "ticker": "KXHORMUZPEAK-26DEC27-T3"
+       },
+       {
+        "close_time": "2026-12-29T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the highest single-day number of transit calls through the Strait of Hormuz as reported by the IMF PortWatch is above 8 from Dec 21, 2026 to Dec 27, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Expiration Value is determined by identifying the highest single-day count from Dec 21, 2026 to Dec 27, 2026.",
+        "status": "active",
+        "ticker": "KXHORMUZPEAK-26DEC27-T8"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "IMF PortWatch",
+        "url": "https://portwatch.imf.org/pages/chokepoint6"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXHORMUZWEEKLY": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXHORMUZWEEKLY-26DEC27",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-29T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the number of transit calls through the Strait of Hormuz as reported by the IMF PortWatch is above 13 from Dec 21, 2026 to Dec 27, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The total is calculated by summing daily counts from Dec 21, 2026 to Dec 27, 2026.",
+        "status": "active",
+        "ticker": "KXHORMUZWEEKLY-26DEC27-T13"
+       },
+       {
+        "close_time": "2026-12-29T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the number of transit calls through the Strait of Hormuz as reported by the IMF PortWatch is above 17 from Dec 21, 2026 to Dec 27, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The total is calculated by summing daily counts from Dec 21, 2026 to Dec 27, 2026.",
+        "status": "active",
+        "ticker": "KXHORMUZWEEKLY-26DEC27-T17"
+       },
+       {
+        "close_time": "2026-12-29T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the number of transit calls through the Strait of Hormuz as reported by the IMF PortWatch is above 23 from Dec 21, 2026 to Dec 27, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The total is calculated by summing daily counts from Dec 21, 2026 to Dec 27, 2026.",
+        "status": "active",
+        "ticker": "KXHORMUZWEEKLY-26DEC27-T23"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "IMF PortWatch",
+        "url": "https://portwatch.imf.org/pages/chokepoint6"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXLLM1": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXLLM1-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-21T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Google has the top-ranked LLM on Dec 21, 2026, then the market resolves to Yes.",
+        "rules_secondary": "If two models are tied under Rank (UB), then the model with the highest Arena Score will win. If two models are still tied after that, then the model with the most votes will win. If two models are still tied after that, the model that was released earlier will win. Important information: When checking the source for this market, check the 'Remove Style Control' toggle.",
+        "status": "active",
+        "ticker": "KXLLM1-26DEC21-GOOG"
+       },
+       {
+        "close_time": "2026-12-21T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Anthropic has the top-ranked LLM on Dec 21, 2026, then the market resolves to Yes.",
+        "rules_secondary": "If two models are tied under Rank (UB), then the model with the highest Arena Score will win. If two models are still tied after that, then the model with the most votes will win. If two models are still tied after that, the model that was released earlier will win. Important information: When checking the source for this market, check the 'Remove Style Control' toggle.",
+        "status": "active",
+        "ticker": "KXLLM1-26DEC21-ANTH"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "LM Arena Leaderboard (Remove Style Control)",
+        "url": "https://arena.ai/leaderboard/text/overall-no-style-control"
+       }
+      ]
+     },
+     {
+      "event_ticker": "KXLLM1-26DEC31",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-31T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Google has the top-ranked LLM on Dec 31, 2026, then the market resolves to Yes.",
+        "rules_secondary": "If two models are tied under Rank (UB), then the model with the highest Arena Score will win. If two models are still tied after that, then the model with the most votes will win. If two models are still tied after that, the model that was released earlier will win.  Important information: When checking the source for this market, check the 'Remove Style Control' toggle.",
+        "status": "active",
+        "ticker": "KXLLM1-26DEC31-GOOG"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "LM Arena Leaderboard (Remove Style Controls)",
+        "url": "https://arena.ai/leaderboard/chat/text?scoring=raw"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXNETFLIXRANKMOVIE": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXNETFLIXRANKMOVIE-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Dr. Seuss' The Grinch is #1 on the Netflix Top 10 US Movie on the chart published on Dec 22, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
+        "status": "active",
+        "ticker": "KXNETFLIXRANKMOVIE-26DEC21-DRS"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Netflix",
+        "url": "https://www.netflix.com/tudum/top10/united-states"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXNETFLIXRANKMOVIEGLOBAL": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXNETFLIXRANKMOVIEGLOBAL-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Bad Day is #1 on the Netflix Top 10 Global Movie on the chart published on Dec 22, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
+        "status": "active",
+        "ticker": "KXNETFLIXRANKMOVIEGLOBAL-26DEC21-BAD"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Netflix",
+        "url": "https://www.netflix.com/tudum/top10"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXNETFLIXRANKSHOW": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXNETFLIXRANKSHOW-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If The Murder of JonBenét Ramsey: Limited Series is #1 on the Netflix Top 10 US Show on the chart published on Dec 22, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
+        "status": "active",
+        "ticker": "KXNETFLIXRANKSHOW-26DEC21-THE"
+       },
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Trinity: Season 1 is #1 on the Netflix Top 10 US Show on the chart published on Dec 22, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
+        "status": "active",
+        "ticker": "KXNETFLIXRANKSHOW-26DEC21-TRI"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Netflix",
+        "url": "https://www.netflix.com/tudum/top10/united-states/tv"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXNETFLIXRANKSHOWGLOBAL": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXNETFLIXRANKSHOWGLOBAL-26DEC21",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Trinity: Season 1 is #1 on the Netflix Top 10 Global Show on the chart published on Dec 22, 2026, then the market resolves to Yes.",
+        "rules_secondary": "The Netflix charts are updated on Tuesday. Therefore, the market will close at 11:59 PM ET the day before. The chart published on Dec 22, 2026 will be for the week ending the previous Sunday.\n\nThis market and these products have not been endorsed by Netflix. Any references to Netflix, or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Netflix and Kalshi.",
+        "status": "active",
+        "ticker": "KXNETFLIXRANKSHOWGLOBAL-26DEC21-TRI"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Netflix",
+        "url": "https://www.netflix.com/tudum/top10"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXRANKLISTSONGTOP10": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXRANKLISTSONGTOP10-27JAN02",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Feliz Navidad is Top 10 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXRANKLISTSONGTOP10-27JAN02-FEL"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Billboard",
+        "url": "https://www.billboard.com"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXRT": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXRT-ART",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2027-01-11T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Artificial has a Tomatometer score of above 86 on Jan 11, 2027 at 10:00 AM ET, then the market resolves to Yes.",
+        "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
+        "status": "active",
+        "ticker": "KXRT-ART-86"
+       },
+       {
+        "close_time": "2027-01-11T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Artificial has a Tomatometer score of above 89 on Jan 11, 2027 at 10:00 AM ET, then the market resolves to Yes.",
+        "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
+        "status": "active",
+        "ticker": "KXRT-ART-89"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Rotten Tomatoes",
+        "url": "https://www.rottentomatoes.com/m/artificial_2026"
+       }
+      ]
+     },
+     {
+      "event_ticker": "KXRT-PEN",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2027-01-04T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Pendulum has a Tomatometer score of above 45 on Jan 4, 2027 at 10:00 AM ET, then the market resolves to Yes.",
+        "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
+        "status": "active",
+        "ticker": "KXRT-PEN-45"
+       },
+       {
+        "close_time": "2027-01-04T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Pendulum has a Tomatometer score of above 50 on Jan 4, 2027 at 10:00 AM ET, then the market resolves to Yes.",
+        "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
+        "status": "active",
+        "ticker": "KXRT-PEN-50"
+       },
+       {
+        "close_time": "2027-01-04T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Pendulum has a Tomatometer score of above 55 on Jan 4, 2027 at 10:00 AM ET, then the market resolves to Yes.",
+        "rules_secondary": "The \"Fresh!\" and \"Certified Fresh!\" subtitles are meant for illustrative purposes only. The Tomatometer score must be above the strike value to resolve as YES (for example, a score of 75 would resolve \"Above 75\" as No.) The market will be determined the Monday after wide release at 10:00 AM ET.\n\nThis market and these products have not been endorsed by Rotten Tomatoes. Any references to Rotten Tomatoes or any associated marks are descriptive only and do not indicate an endorsement of this product or any affiliation between Rotten Tomatoes and Kalshi.",
+        "status": "active",
+        "ticker": "KXRT-PEN-55"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Rotten Tomatoes",
+        "url": "https://www.rottentomatoes.com/m/pendulum_2027"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXTOPALBUM": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXTOPALBUM-27JAN02",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If GRAND THEFT AUTO VI: THE ALBUM is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPALBUM-27JAN02-GRA"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Ultimate Christmas is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPALBUM-27JAN02-ULT"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Christmas is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPALBUM-27JAN02-CHR"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Ultimate Christmas is #1 on the Billboard 200  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPALBUM-27JAN02-ULTI"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Billboard",
+        "url": "https://www.billboard.com"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXTOPSONG": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXTOPSONG-27JAN02",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If All I Want For Christmas Is You is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPSONG-27JAN02-ALL"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If Last Christmas is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPSONG-27JAN02-LAS"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If It's Beginning To Look A Lot Like Christmas is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPSONG-27JAN02-ITSB"
+       },
+       {
+        "close_time": "2026-12-28T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If It's Beginning To Look A Lot Like Christmas is #1 on the Billboard Hot 100  chart for the Week of Jan 2, 2027, then the market resolves to Yes.",
+        "rules_secondary": "Tied rankings shall be resolved using the publisher's official tie-breaking methodology; if none exists, all tied entities share the highest rank among them. If multiple candidates are tied for a given rank, then their Contracts will resolve to $1/(the number of candidates tied), rounded down.\n\nThis market and these products have not been endorsed by Billboard. Any references to \"Billboard\", the \"Hot 100,\" or any other associated marks are descriptive only, and do not indicate an endorsement of this product or any affiliation between Billboard and Kalshi.",
+        "status": "active",
+        "ticker": "KXTOPSONG-27JAN02-ITSBE"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "Billboard",
+        "url": "https://www.billboard.com"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pmus": {
+  "ai-rankings": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Anthropic is ranked #1 by Lab Rank on the Arena AI Text Arena (Overall) leaderboard on December 21, 2026 at 12:00 PM ET (Style Control Off). Outcome sourced from Arena AI.\n\nThe ranking is determined by the \"Lab Rank\" column of the Arena AI Text Arena overall leaderboard, with the \"Labs\" view selected and Style Control toggled off (https://arena.ai/leaderboard/text/overall-no-style-control?rankBy=labs).\n\nIf multiple companies are tied on Lab Rank, the company whose highest-ranked model has the highest Score (including any underlying, unrounded values reflected in the data below the leaderboard) will be considered ranked higher. If a tie remains, the company whose name, as listed in this market, comes first in alphabetical order will be considered ranked higher.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/AIMRC.pdf",
+        "slug": "aimrc-company1-wk-2026-12-21-anthro"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Google is ranked #1 by Lab Rank on the Arena AI Text Arena (Overall) leaderboard on December 21, 2026 at 12:00 PM ET (Style Control Off). Outcome sourced from Arena AI.\n\nThe ranking is determined by the \"Lab Rank\" column of the Arena AI Text Arena overall leaderboard, with the \"Labs\" view selected and Style Control toggled off (https://arena.ai/leaderboard/text/overall-no-style-control?rankBy=labs).\n\nIf multiple companies are tied on Lab Rank, the company whose highest-ranked model has the highest Score (including any underlying, unrounded values reflected in the data below the leaderboard) will be considered ranked higher. If a tie remains, the company whose name, as listed in this market, comes first in alphabetical order will be considered ranked higher.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/AIMRC.pdf",
+        "slug": "aimrc-company1-wk-2026-12-21-google"
+       }
+      ],
+      "slug": "company1-wk-2026-12-21"
+     }
+    ]
+   }
+  ],
+  "gas": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.3400 for December 21, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-week-2026-12-21-gt3pt3400"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.6000 for December 21, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-week-2026-12-21-gt3pt6000"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.3600 for December 21, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-week-2026-12-21-gt3pt3600"
+       }
+      ],
+      "slug": "usgas-week-2026-12-21"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the New Jersey average price of regular gas is greater than $3.3000 for December 21, 2026. Outcome sourced from AAA. This market settles based on the New Jersey average gas prices published daily by AAA at https://gasprices.aaa.com/?state=NJ. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-njgas-week-2026-12-21-gt3pt3000"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the New Jersey average price of regular gas is greater than $3.3200 for December 21, 2026. Outcome sourced from AAA. This market settles based on the New Jersey average gas prices published daily by AAA at https://gasprices.aaa.com/?state=NJ. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-njgas-week-2026-12-21-gt3pt3200"
+       }
+      ],
+      "slug": "njgas-week-2026-12-21"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of diesel is greater than $5.0400 for December 21, 2026. Outcome sourced from AAA. This market settles based on the US national average diesel prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usdsl-week-2026-12-21-gt5pt0400"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of diesel is greater than $5.0800 for December 21, 2026. Outcome sourced from AAA. This market settles based on the US national average diesel prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usdsl-week-2026-12-21-gt5pt0800"
+       }
+      ],
+      "slug": "usdsl-week-2026-12-21"
+     }
+    ]
+   }
+  ],
+  "geopolitics": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the total number of transit calls through the Strait of Hormuz from December 21, 2026 to December 27, 2026, according to IMF PortWatch, is at least 14. Outcome sourced from IMF PortWatch (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).\n\nThe total is the sum of the daily figures for every date in the period. Daily figures are the total transit calls by container, dry bulk, roll-on/roll-off, general cargo, and tanker ships that IMF PortWatch publishes for each date. The market settles once IMF PortWatch publishes data for every date in the period.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf",
+        "slug": "stsc-hormuz-week-2026-12-27-ge14"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the total number of transit calls through the Strait of Hormuz from December 21, 2026 to December 27, 2026, according to IMF PortWatch, is at least 18. Outcome sourced from IMF PortWatch (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).\n\nThe total is the sum of the daily figures for every date in the period. Daily figures are the total transit calls by container, dry bulk, roll-on/roll-off, general cargo, and tanker ships that IMF PortWatch publishes for each date. The market settles once IMF PortWatch publishes data for every date in the period.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf",
+        "slug": "stsc-hormuz-week-2026-12-27-ge18"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the total number of transit calls through the Strait of Hormuz from December 21, 2026 to December 27, 2026, according to IMF PortWatch, is at least 24. Outcome sourced from IMF PortWatch (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).\n\nThe total is the sum of the daily figures for every date in the period. Daily figures are the total transit calls by container, dry bulk, roll-on/roll-off, general cargo, and tanker ships that IMF PortWatch publishes for each date. The market settles once IMF PortWatch publishes data for every date in the period.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf",
+        "slug": "stsc-hormuz-week-2026-12-27-ge24"
+       }
+      ],
+      "slug": "hormuz-week-2026-12-27"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the number of transit calls through the Strait of Hormuz on any single date from December 21, 2026 to December 27, 2026, according to IMF PortWatch, is at least 4. Outcome sourced from IMF PortWatch (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).\n\nDaily figures are the total transit calls by container, dry bulk, roll-on/roll-off, general cargo, and tanker ships that IMF PortWatch publishes for each date. The market settles as soon as a qualifying daily figure is published, or once data for the final date is published with no qualifying figure.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf",
+        "slug": "stsc-hormuz-highw-2026-12-27-ge4"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the number of transit calls through the Strait of Hormuz on any single date from December 21, 2026 to December 27, 2026, according to IMF PortWatch, is at least 9. Outcome sourced from IMF PortWatch (https://portwatch.imf.org/pages/cb5856222a5b4105adc6ee7e880a1730).\n\nDaily figures are the total transit calls by container, dry bulk, roll-on/roll-off, general cargo, and tanker ships that IMF PortWatch publishes for each date. The market settles as soon as a qualifying daily figure is published, or once data for the final date is published with no qualifying figure.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/STSC.pdf",
+        "slug": "stsc-hormuz-highw-2026-12-27-ge9"
+       }
+      ],
+      "slug": "hormuz-highw-2026-12-27"
+     }
+    ]
+   }
+  ],
+  "music-charts": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if All I Want For Christmas Is You by Mariah Carey is the #1 song on the Billboard Hot 100 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1song-2027-01-02-allwan"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Last Christmas by Wham! is the #1 song on the Billboard Hot 100 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1song-2027-01-02-laschr"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if It's The Most Wonderful Time Of The Year by Andy Williams is the #1 song on the Billboard Hot 100 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1song-2027-01-02-itsmos"
+       }
+      ],
+      "slug": "bilbrd-1song-2027-01-02"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Grand Theft Auto VI: The Album by Soundtrack is the #1 album on the Billboard 200 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard 200 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1album-2027-01-02-grathe"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Christmas by Michael Buble is the #1 album on the Billboard 200 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard 200 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1album-2027-01-02-christ"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Grand Theft Auto VI: Original Score by Justice is the #1 album on the Billboard 200 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard 200 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1album-2027-01-02-grath2"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Ultimate Christmas by Bing Crosby is the #1 album on the Billboard 200 chart dated Week of January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard 200 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-bilbrd-1album-2027-01-02-ultchr"
+       }
+      ],
+      "slug": "bilbrd-1album-2027-01-02"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Feliz Navidad by Jose Feliciano is ranked #1 through #10 on the Billboard Hot 100 chart dated January 2, 2027. Outcome sourced from Billboard.\n\nBillboard typically updates the Billboard Hot 100 chart each Tuesday (with adjusted release schedules on some holiday weeks), reflecting data from the previous week (Friday-Thursday). Each Billboard chart is then dated Week of (date of the upcoming Saturday).",
+        "slug": "ccpc-bilbrd-top10-xmas-2027-01-02-felnav"
+       }
+      ],
+      "slug": "bilbrd-top10-xmas-2027-01-02"
+     }
+    ]
+   }
+  ],
+  "rotten-tomatoes": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Artificial has a Rotten Tomatoes Tomatometer score of 87 or more on January 11, 2027 at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-t-artifi-2027-01-11-gte87"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Artificial has a Rotten Tomatoes Tomatometer score of 90 or more on January 11, 2027 at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-t-artifi-2027-01-11-gte90"
+       }
+      ],
+      "slug": "t-artifi-2027-01-11"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Pendulum has a Rotten Tomatoes Tomatometer score of 45 or more on January 4, 2027 at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-t-pendul-2027-01-04-gte45"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Pendulum has a Rotten Tomatoes Tomatometer score of 50 or more on January 4, 2027 at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-t-pendul-2027-01-04-gte50"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Pendulum has a Rotten Tomatoes Tomatometer score of 55 or more on January 4, 2027 at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-t-pendul-2027-01-04-gte55"
+       }
+      ],
+      "slug": "t-pendul-2027-01-04"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Avengers: Doomsday has a higher Rotten Tomatoes \"All Critics\" Tomatometer score than Dune: Part Three at 10:00 AM ET on December 21, 2026. If both films have the same score, or if either film does not have a Tomatometer score displayed at that time, this market will settle to No. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-t-avedoo-dunpar-2026-12-21-avedoo"
+       }
+      ],
+      "slug": "t-avedoo-dunpar-2026-12-21"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Avengers: Doomsday has a Rotten Tomatoes Verified Audiences Popcornmeter score of 75 or more on December 21, 2026 at 10:00 AM ET. Outcome sourced from Rotten Tomatoes.",
+        "slug": "rotc-pop-avedoo-2026-12-21-gte75"
+       }
+      ],
+      "slug": "pop-avedoo-2026-12-21"
+     }
+    ]
+   }
+  ],
+  "tv-movies": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Dr. Seuss' The Grinch is #1 on the Netflix Top 10 Movies in United States chart published on December 22, 2026. Outcome sourced from Netflix (https://www.netflix.com/tudum/top10/united-states).\n\nNetflix charts are updated on Tuesdays, reflecting viewership from the previous week (Monday-Sunday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-ntflx-1movus-2026-12-22-drseu"
+       }
+      ],
+      "slug": "ntflx-1movus-2026-12-22"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Bad Day is #1 on the Netflix Global Top 10 Movies (English) chart published on December 22, 2026. Outcome sourced from Netflix (https://www.netflix.com/tudum/top10).\n\nNetflix charts are updated on Tuesdays, reflecting viewership from the previous week (Monday-Sunday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-ntflx-1movglbl-2026-12-22-badday"
+       }
+      ],
+      "slug": "ntflx-1movglbl-2026-12-22"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if The Murder of JonBenét Ramsey: Limited Series is #1 on the Netflix Top 10 Shows in United States chart published on December 22, 2026. Outcome sourced from Netflix (https://www.netflix.com/tudum/top10/united-states/tv).\n\nNetflix charts are updated on Tuesdays, reflecting viewership from the previous week (Monday-Sunday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-ntflx-1shwus-2026-12-22-themur"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Trinity: Season 1 is #1 on the Netflix Top 10 Shows in United States chart published on December 22, 2026. Outcome sourced from Netflix (https://www.netflix.com/tudum/top10/united-states/tv).\n\nNetflix charts are updated on Tuesdays, reflecting viewership from the previous week (Monday-Sunday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-ntflx-1shwus-2026-12-22-trinity"
+       }
+      ],
+      "slug": "ntflx-1shwus-2026-12-22"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if Trinity: Season 1 is #1 on the Netflix Global Top 10 Shows (English) chart published on December 22, 2026. Outcome sourced from Netflix (https://www.netflix.com/tudum/top10/tv).\n\nNetflix charts are updated on Tuesdays, reflecting viewership from the previous week (Monday-Sunday).\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CCRC.pdf",
+        "slug": "ccrc-ntflx-1shwglbl-2026-12-22-trinity"
+       }
+      ],
+      "slug": "ntflx-1shwglbl-2026-12-22"
+     }
+    ]
+   }
+  ]
+ }
+}

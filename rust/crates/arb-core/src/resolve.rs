@@ -325,11 +325,26 @@ const RULES: &[(&str, &str, bool)] = &[
 
 /// `-> (YYYY-MM-DD, estimated)`. `None` when the family is unknown, which
 /// callers must treat as "no APR", never as zero.
+///
+/// A rolled pair (`crate::roll`) has no row in `RULES`: its id carries the day
+/// it resolves. `RULES` is read first, so an id it already dates keeps that
+/// date.
 pub fn resolve_date(rel_id: &str) -> Option<(&'static str, bool)> {
     RULES
         .iter()
         .find(|(prefix, _, _)| rel_id.starts_with(prefix))
         .map(|(_, date, est)| (*date, *est))
+        .or_else(|| crate::roll::instance(rel_id).map(|(_, day)| (interned(day), false)))
+}
+
+/// `YYYY-MM-DD` for `day` with the lifetime the table's dates have, so a date
+/// read out of an id is the same type as one written in `RULES`. Each distinct
+/// day is allocated once and kept.
+fn interned(day: i64) -> &'static str {
+    static SEEN: std::sync::Mutex<std::collections::BTreeMap<i64, &'static str>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.entry(day).or_insert_with(|| Box::leak(iso_from_day(day).into_boxed_str()))
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Hinnant's
@@ -591,6 +606,28 @@ mod tests {
         // The 2026 rows beside them are unchanged.
         assert_eq!(resolve_date("xvus-time-poty-26-lionelmessi"), Some(("2026-12-09", true)));
         assert_eq!(resolve_date("xvus-fedmtg-26dec-nochng"), Some(("2026-12-09", true)));
+    }
+
+    /// A rolled pair's id is its own row, and a row in `RULES` still wins.
+    #[test]
+    fn a_rolled_pair_resolves_on_the_day_in_its_id() {
+        assert_eq!(resolve_date("xvus-gasw-26dec28-gt3p34"), Some(("2026-12-28", false)));
+        assert_eq!(resolve_date("xvus-rt-27jan04-pendul-ge46"), Some(("2027-01-04", false)));
+        assert_eq!(resolve_date("xvus-hormuz-27jan05-wk-ge14"), Some(("2027-01-05", false)));
+        // The same day twice is the same string.
+        let (a, _) = resolve_date("xvus-nflx-26dec29-movus-badday").unwrap();
+        let (b, _) = resolve_date("xvus-bbw-26dec29-song-lastchristmas").unwrap();
+        assert!(std::ptr::eq(a, b));
+        // 2026-12-19's hand-written instances name the week, not the day it
+        // resolves, and their rows say which day that is.
+        assert_eq!(resolve_date("xvus-hormuz-26dec27-pk-ge9"), Some(("2026-12-29", false)));
+        assert_eq!(resolve_date("xvus-bbw-27jan02-song-lastchristmas"), Some(("2026-12-29", true)));
+        // Not a date, or not a rolled stem: still undated.
+        assert_eq!(resolve_date("xvus-gasw-26dec32-gt3p34"), None);
+        assert_eq!(resolve_date("xvus-gasx-26dec28-gt3p34"), None);
+        assert_eq!(past_resolve("xvus-gasw-26dec28-gt3p34", "2026-12-28"), None);
+        assert_eq!(past_resolve("xvus-gasw-26dec28-gt3p34", "2026-12-29"), Some("2026-12-28"));
+        assert_eq!(years_to("xvus-gasw-26dec28-gt3p34", "2026-12-21"), Some(7.0 / 365.25));
     }
 
     /// The families onboarded 2026-12-19. A nominee row sits ahead of the

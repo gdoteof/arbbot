@@ -150,6 +150,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "arb-roll"
+version = "0.1.0"
+dependencies = [
+ "arb-core",
+ "arb-registry",
+ "arb-venue",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+]
+
+[[package]]
 name = "arb-scenario"
 version = "0.1.0"
 dependencies = [
