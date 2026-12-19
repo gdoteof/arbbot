@@ -832,6 +832,182 @@
   why: Arizona primary 2028-07-18
   entries: true
 
+- family: bestai-wk26dec21
+  from: 2026-12-21T05:00:00Z   # 2026-12-21 00:00 ET
+  why: Kalshi stops trading KXLLM1-26DEC21 at 10:00 ET 12-21, PM-US trades on past its 12:00 ET snapshot
+  entries: true
+
+- family: nflx-26dec22
+  from: 2026-12-21T05:00:00Z   # 2026-12-21 00:00 ET
+  why: Netflix publishes the weekly Top 10 on 12-22; Kalshi stops trading 23:59 ET 12-21 and PM-US trades on
+  entries: true
+
+- family: hormuz-26dec20
+  from: 2026-12-22T05:00:00Z   # 2026-12-22 00:00 ET
+  why: IMF PortWatch publishes the week of 12-14 on Tuesday 12-22; Kalshi closes 10:00 ET
+  entries: true
+
+- family: hormuz-26dec27
+  from: 2026-12-22T05:00:00Z   # 2026-12-22 00:00 ET
+  until: 2026-12-23T05:00:00Z
+  why: the 12-22 PortWatch release can carry the first day of this week, and a single day settles the peak strikes
+  entries: true
+
+- family: hormuz-26dec27
+  from: 2026-12-29T05:00:00Z   # 2026-12-29 00:00 ET
+  why: IMF PortWatch publishes the week of 12-21 on Tuesday 12-29; Kalshi closes 10:00 ET
+  entries: true
+
+- family: bbw-27jan02
+  from: 2026-12-20T05:00:00Z   # 2026-12-20 00:00 ET
+  until: 2026-12-23T05:00:00Z
+  why: the Billboard charts dated 12-26 come out 12-22 and move the next week; the weekly window, Sunday to Wednesday
+  entries: true
+
+- family: bbw-27jan02
+  from: 2026-12-27T05:00:00Z   # 2026-12-27 00:00 ET
+  why: the Billboard charts dated 2027-01-02 come out 12-29; Kalshi stops trading 23:59 ET 12-27
+  entries: true
+
+- family: dsl-26dec
+  from: 2026-12-30T05:00:00Z   # 2026-12-30 00:00 ET
+  why: last AAA diesel prints of December; Kalshi closes 23:59 ET 12-30, before the 12-31 figure
+  entries: true
+
+- family: cb-boj-27jan
+  from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
+  why: Bank of Japan decision 2027-01-22 Tokyo time, the evening of 01-21 ET
+  entries: true
+
+- family: cb-boc-27jan
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  why: Bank of Canada decision 2027-01-27 09:45 ET
+  entries: true
+
+- family: cb-bcb-27jan
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  why: Banco Central do Brasil decision 2027-01-27, after the Sao Paulo close
+  entries: true
+
+- family: cb-boe-27feb
+  from: 2027-02-04T00:00:00Z   # 2027-02-03 19:00 ET
+  why: Bank of England decision 2027-02-04 12:00 London; Kalshi closes 11:59
+  entries: true
+
+- family: cb-banxico-27feb
+  from: 2027-02-11T05:00:00Z   # 2027-02-11 00:00 ET
+  why: Banxico decision 2027-02-11 13:00 Mexico City
+  entries: true
+
+- family: fedmtg-27jun
+  from: 2027-01-27T05:00:00Z   # 2027-01-27 00:00 ET
+  until: 2027-01-28T05:00:00Z
+  why: FOMC decision 2027-01-27 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: fedmtg-27jun
+  from: 2027-03-17T04:00:00Z   # 2027-03-17 00:00 EDT
+  until: 2027-03-18T04:00:00Z
+  why: FOMC decision 2027-03-17 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: fedmtg-27jun
+  from: 2027-04-28T04:00:00Z   # 2027-04-28 00:00 EDT
+  until: 2027-04-29T04:00:00Z
+  why: FOMC decision 2027-04-28 14:00 ET; it moves the later meetings
+  entries: true
+
+- family: fedmtg-27jun
+  from: 2027-06-09T04:00:00Z   # 2027-06-09 00:00 EDT
+  why: FOMC decision 2027-06-09 14:00 ET
+  entries: true
+
+- family: nvda-27feb
+  from: 2027-02-08T05:00:00Z   # 2027-02-08 00:00 ET
+  why: NVIDIA fourth-quarter results, expected 2027-02-24 and not yet dated; 02-08 is ahead of the earliest February date it has reported on
+  entries: true
+
+- family: ant-27feb
+  from: 2027-01-25T05:00:00Z   # 2027-01-25 00:00 ET
+  why: Anthropic fourth-quarter results, expected late February and not yet dated
+  entries: true
+
+- family: nfldraft-27
+  from: 2027-04-26T04:00:00Z   # 2027-04-26 00:00 EDT
+  why: the first pick is often reported in draft week; the draft opens 2027-04-29
+  entries: true
+
+- family: gov27-kynom
+  from: 2027-05-18T04:00:00Z   # 2027-05-18 00:00 EDT
+  why: Kentucky primary 2027-05-18
+  entries: true
+
+- family: govcombo-27
+  from: 2027-10-09T04:00:00Z   # 2027-10-09 00:00 EDT
+  until: 2027-10-13T04:00:00Z
+  why: Louisiana governor, open primary 2027-10-09; a majority wins outright
+  entries: true
+
+- family: govcombo-27
+  from: 2027-11-02T04:00:00Z   # 2027-11-02 00:00 EDT
+  why: Kentucky and Mississippi governor elections 2027-11-02; a Louisiana general follows 11-20
+  entries: true
+
+- family: prim28-nh
+  from: 2028-01-03T05:00:00Z   # 2028-01-03 00:00 ET
+  why: New Hampshire primary; no official date, 2028-01-03 is the earliest reported for the first Republican contest
+  entries: true
+
+- family: prim28-nv-rep
+  from: 2028-01-03T05:00:00Z   # 2028-01-03 00:00 ET
+  why: Nevada Republican contest; no official date, 2028-01-03 is the earliest reported for the first Republican contest
+  entries: true
+
+- family: sen28-ncnom
+  from: 2028-03-07T05:00:00Z   # 2028-03-07 00:00 ET
+  why: North Carolina primary 2028-03-07
+  entries: true
+
+- family: gov28-ncnom
+  from: 2028-03-07T05:00:00Z   # 2028-03-07 00:00 ET
+  why: North Carolina primary 2028-03-07
+  entries: true
+
+- family: gov28-wvnom
+  from: 2028-05-09T04:00:00Z   # 2028-05-09 00:00 EDT
+  why: West Virginia primary 2028-05-09
+  entries: true
+
+- family: sen28-ganom
+  from: 2028-05-23T04:00:00Z   # 2028-05-23 00:00 EDT
+  why: Georgia primary 2028-05-23
+  entries: true
+
+- family: sen28-sdnom
+  from: 2028-06-06T04:00:00Z   # 2028-06-06 00:00 EDT
+  why: South Dakota primary 2028-06-06
+  entries: true
+
+- family: gov28-mtnom
+  from: 2028-06-06T04:00:00Z   # 2028-06-06 00:00 EDT
+  why: Montana primary 2028-06-06
+  entries: true
+
+- family: sen28-nvnom
+  from: 2028-06-13T04:00:00Z   # 2028-06-13 00:00 EDT
+  why: Nevada primary 2028-06-13
+  entries: true
+
+- family: gov28-utnom
+  from: 2028-06-27T04:00:00Z   # 2028-06-27 00:00 EDT
+  why: Utah primary 2028-06-27
+  entries: true
+
+- family: sen28-nhnom
+  from: 2028-09-12T04:00:00Z   # 2028-09-12 00:00 EDT
+  why: New Hampshire primary 2028-09-12
+  entries: true
+
 - family: gov28
   from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
   why: general election 2028-11-07

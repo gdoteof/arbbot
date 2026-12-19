@@ -207,7 +207,27 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-fedmtg-27jan", "2027-01-27", true),
     ("xvus-fedmtg-27mar", "2027-03-17", true),
     ("xvus-fedmtg-27apr", "2027-04-28", true),
+    ("xvus-fedmtg-27jun", "2027-06-09", true),
+    // The other central banks' next meetings, each on its decision day. The
+    // Bank of Japan's falls on 01-22 Tokyo time.
+    ("xvus-cb-boj-27jan", "2027-01-22", true),
+    ("xvus-cb-boc-27jan", "2027-01-27", true),
+    ("xvus-cb-bcb-27jan", "2027-01-27", true),
+    ("xvus-cb-boe-27feb", "2027-02-04", true),
+    ("xvus-cb-banxico-27feb", "2027-02-11", true),
+    // Neither company has set its fourth-quarter date; these are PM-US's.
+    ("xvus-nvda-27feb", "2027-02-25", true),
+    ("xvus-ant-27feb", "2027-02-26", true),
     ("xvus-gas-26dec", "2027-01-01", false),
+    ("xvus-dsl-26dec", "2027-01-01", false),
+    // Weekly prints, each on its publication day: the Arena leaderboard 12-21,
+    // Netflix's Top 10 on 12-22, IMF PortWatch on the Tuesday after the week it
+    // counts, and Billboard's chart dated 01-02 on 12-29.
+    ("xvus-bestai-wk26dec21", "2026-12-21", false),
+    ("xvus-nflx-26dec22", "2026-12-22", false),
+    ("xvus-hormuz-26dec20", "2026-12-22", false),
+    ("xvus-hormuz-26dec27", "2026-12-29", false),
+    ("xvus-bbw-27jan02", "2026-12-29", true),
     ("xvus-ust-26dec", "2026-12-31", false),
     // Awards. The other Oscar categories share the Best Picture row's pad. The
     // leagues announce their awards one at a time after the regular season, so
@@ -218,6 +238,7 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-nba-27-mvp", "2027-05-17", true),
     ("xvus-nba-27", "2027-06-18", true),
     ("xvus-nhl-27", "2027-06-09", true),
+    ("xvus-nfldraft-27", "2027-04-30", true),
     ("xvus-naismith-27", "2027-04-05", true),
     ("xvus-ballondor-27", "2027-10-31", true),
     ("xvus-sbads-27", "2027-02-15", true),
@@ -239,8 +260,10 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-grcparl-27", "2027-07-28", true),
     ("xvus-sen27-mnnom", "2027-08-13", true),
     ("xvus-gov27-msnom", "2027-09-03", true),
+    ("xvus-gov27-kynom", "2027-05-21", true),
     ("xvus-gov27-la", "2027-11-23", true),
     ("xvus-gov27", "2027-11-05", true),
+    ("xvus-govcombo-27", "2027-11-23", true),
     ("xvus-columbusmayor-27", "2027-11-05", true),
     ("xvus-houstonmayor-27", "2027-12-14", true),
     ("xvus-argpres-27", "2027-11-24", true),
@@ -257,6 +280,17 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sen28-utnom", "2028-06-30", true),
     ("xvus-sen28-aznom", "2028-07-21", true),
     ("xvus-sen28-winom", "2028-08-11", true),
+    // Dated three days past the primary, or past the runoff where the state has
+    // one: North Carolina's second primary 05-16, Georgia 06-20, South Dakota 08-01.
+    ("xvus-sen28-ncnom", "2028-05-19", true),
+    ("xvus-sen28-ganom", "2028-06-23", true),
+    ("xvus-sen28-sdnom", "2028-08-04", true),
+    ("xvus-sen28-nvnom", "2028-06-16", true),
+    ("xvus-sen28-nhnom", "2028-09-15", true),
+    ("xvus-gov28-ncnom", "2028-05-19", true),
+    ("xvus-gov28-wvnom", "2028-05-12", true),
+    ("xvus-gov28-mtnom", "2028-06-09", true),
+    ("xvus-gov28-utnom", "2028-06-30", true),
     ("xvus-pres28-demnom", "2028-08-25", true),
     ("xvus-pres28-repnom", "2028-08-25", true),
     ("xvus-pres28-demvp", "2028-08-25", true),
@@ -551,6 +585,49 @@ mod tests {
         // The 2026 rows beside them are unchanged.
         assert_eq!(resolve_date("xvus-time-poty-26-lionelmessi"), Some(("2026-12-09", true)));
         assert_eq!(resolve_date("xvus-fedmtg-26dec-nochng"), Some(("2026-12-09", true)));
+    }
+
+    /// The families onboarded 2026-12-19. A nominee row sits ahead of the
+    /// general-election prefix it shares, and each weekly print has its own day.
+    #[test]
+    fn the_families_added_on_12_19_resolve() {
+        for (id, date, estimated) in [
+            ("xvus-fedmtg-27jun-cut25", "2027-06-09", true),
+            ("xvus-cb-boj-27jan-nochng", "2027-01-22", true),
+            ("xvus-cb-boc-27jan-hike25", "2027-01-27", true),
+            ("xvus-cb-bcb-27jan-hike25", "2027-01-27", true),
+            ("xvus-cb-boe-27feb-cut25", "2027-02-04", true),
+            ("xvus-cb-banxico-27feb-cut25", "2027-02-11", true),
+            ("xvus-nvda-27feb-guide-gt147p5b", "2027-02-25", true),
+            ("xvus-nvda-27feb-dcrev-gt121b", "2027-02-25", true),
+            ("xvus-ant-27feb-rev-gt22p0b", "2027-02-26", true),
+            ("xvus-dsl-26dec-on31-gt5p00", "2027-01-01", false),
+            ("xvus-bestai-wk26dec21-anthropic", "2026-12-21", false),
+            ("xvus-nflx-26dec22-movus-drseussthegrinch", "2026-12-22", false),
+            ("xvus-hormuz-26dec20-wk-ge16", "2026-12-22", false),
+            ("xvus-hormuz-26dec27-pk-ge9", "2026-12-29", false),
+            ("xvus-bbw-27jan02-song-alliwantforchristmasisyou", "2026-12-29", true),
+            ("xvus-nfldraft-27-pick1-jeremiahsmith", "2027-04-30", true),
+            ("xvus-gov27-kynomr-jamescomer", "2027-05-21", true),
+            ("xvus-govcombo-27-dms-dla-rky", "2027-11-23", true),
+            ("xvus-sen28-ncnomd-wileynickel", "2028-05-19", true),
+            ("xvus-sen28-ganomr-briankemp", "2028-06-23", true),
+            ("xvus-sen28-sdnomr-martyjackley", "2028-08-04", true),
+            ("xvus-sen28-nvnomr-adamlaxalt", "2028-06-16", true),
+            ("xvus-sen28-nhnomr-chrissununu", "2028-09-15", true),
+            ("xvus-gov28-ncnomr-markwalker", "2028-05-19", true),
+            ("xvus-gov28-wvnomr-jimjustice", "2028-05-12", true),
+            ("xvus-gov28-mtnomr-austinknudsen", "2028-06-09", true),
+            ("xvus-gov28-utnomr-blakemoore", "2028-06-30", true),
+            ("xvus-prim28-nh-rep-thomasmassie", "2028-03-03", true),
+            ("xvus-sen28-la-r", "2028-11-10", true),
+        ] {
+            assert_eq!(resolve_date(id), Some((date, estimated)), "{id}");
+        }
+        // The rows they sit beside are unchanged.
+        assert_eq!(resolve_date("xvus-bestai-26dec-anthropic"), Some(("2027-01-05", true)));
+        assert_eq!(resolve_date("xvus-gov27-ky-r"), Some(("2027-11-05", true)));
+        assert_eq!(resolve_date("xvus-nfl-27-mvp-joshallen"), Some(("2027-02-15", true)));
     }
 
     /// Every family onboarded 2026-11-20 is dated, and the families it extends
