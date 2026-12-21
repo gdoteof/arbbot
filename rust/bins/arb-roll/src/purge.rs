@@ -93,9 +93,10 @@ pub struct Moved {
 /// `registry` and `archive` with the `settled` entries moved from one to the
 /// other. `ids` is what a YAML reader finds in the registry, in order: the
 /// text is cut on `- id:` lines, and a cut that does not land on exactly
-/// those entries is refused. An entry the archive already holds (a move that
-/// was written and then put back) leaves the registry and is not archived a
-/// second time.
+/// those entries is refused. An entry the archive already holds word for
+/// word (a move that was written and then put back) leaves the registry and
+/// is not archived a second time; one it holds with other text is refused,
+/// because dropping it would lose the registry's version.
 pub fn moved(registry: &str, ids: &[String], archive: &str, settled: &BTreeSet<String>) -> Result<Moved, String> {
     let (header, blocks) = split(registry);
     if header.trim() != "relationships:" {
@@ -109,18 +110,27 @@ pub fn moved(registry: &str, ids: &[String], archive: &str, settled: &BTreeSet<S
     if archive_header.trim() != "relationships:" {
         return Err(format!("the archive starts with {:?}, not `relationships:`", archive_header.trim()));
     }
-    let archived: HashSet<&str> = archived.iter().map(|(id, _)| id.as_str()).collect();
+    let mut held: HashMap<&str, &str> = HashMap::new();
+    for (id, block) in &archived {
+        if held.insert(id, block).is_some() {
+            return Err(format!("{id} is in the archive twice"));
+        }
+    }
     let mut out = Moved { registry: header.to_string(), archive: archive.to_string(), ids: Vec::new() };
     for (id, block) in &blocks {
         if !settled.contains(id) {
             out.registry.push_str(block);
             continue;
         }
-        if !archived.contains(id.as_str()) {
-            if !out.archive.ends_with('\n') {
-                out.archive.push('\n');
+        match held.get(id.as_str()) {
+            None => {
+                if !out.archive.ends_with('\n') {
+                    out.archive.push('\n');
+                }
+                out.archive.push_str(block);
             }
-            out.archive.push_str(block);
+            Some(old) if old.trim_end() == block.trim_end() => {}
+            Some(_) => return Err(format!("{id} is in the archive already, and not with the registry's text")),
         }
         out.ids.push(id.clone());
     }
@@ -179,7 +189,7 @@ mod tests {
 
     const REGISTRY: &str = "relationships:\n\
         - id: xvus-a\n  legs: []\n  caveats:\n  - 'one'\n\
-        - id: 'xvus-gasd-26dec22-gt3p30'\n  legs: []\n  roll:\n    stop: 5\n\
+        - id: 'xvus-gasd-26dec22-gt3p30'\n  legs: []\n  roll:\n    stop: 5\n    why: w\n\
         - id: \"xvus-c\"\n  legs: []\n\
         - id: xvus-d\n  note: |\n    - id: not-an-entry\n  legs: []";
 
@@ -197,7 +207,7 @@ mod tests {
         assert_eq!(
             m.archive,
             "relationships:\n- id: old\n  legs: []\n\
-             - id: 'xvus-gasd-26dec22-gt3p30'\n  legs: []\n  roll:\n    stop: 5\n\
+             - id: 'xvus-gasd-26dec22-gt3p30'\n  legs: []\n  roll:\n    stop: 5\n    why: w\n\
              - id: xvus-d\n  note: |\n    - id: not-an-entry\n  legs: []"
         );
 
@@ -210,15 +220,38 @@ mod tests {
         assert!(again.archive.ends_with("  legs: []\n- id: xvus-a\n  legs: []\n  caveats:\n  - 'one'\n"), "{}", again.archive);
     }
 
+    /// The text is cut where the YAML reader starts an entry, on the fixture
+    /// every test here cuts.
+    #[test]
+    fn the_cut_and_the_yaml_reader_find_the_same_entries() {
+        let read = crate::registry_io::parse(REGISTRY).unwrap();
+        let all: Vec<String> = read.pairs.iter().map(|p| p.id.clone()).collect();
+        assert_eq!(all, ids(&["xvus-a", "xvus-gasd-26dec22-gt3p30", "xvus-c", "xvus-d"]));
+        assert_eq!(split(REGISTRY).1.into_iter().map(|(id, _)| id).collect::<Vec<_>>(), all);
+        // Every entry out and back in is the file again.
+        let m = moved(REGISTRY, &all, "", &all.iter().cloned().collect()).unwrap();
+        assert_eq!((m.registry.as_str(), m.archive.as_str()), ("relationships:\n", REGISTRY));
+        assert_eq!(crate::registry_io::parse(&m.archive).unwrap().pairs, read.pairs);
+    }
+
     #[test]
     fn an_entry_already_archived_leaves_the_registry_and_is_not_archived_twice() {
         let all = ids(&["xvus-a", "xvus-gasd-26dec22-gt3p30", "xvus-c", "xvus-d"]);
         let go: BTreeSet<String> = ids(&["xvus-a", "xvus-c"]).into_iter().collect();
-        let archive = "relationships:\n- id: xvus-c\n  legs: []\n";
+        // What a move leaves when it is written and the registry then put back.
+        let archive = "relationships:\n- id: \"xvus-c\"\n  legs: []\n";
         let m = moved(REGISTRY, &all, archive, &go).unwrap();
         assert_eq!(m.ids, ids(&["xvus-a", "xvus-c"]));
-        assert_eq!(m.archive, "relationships:\n- id: xvus-c\n  legs: []\n- id: xvus-a\n  legs: []\n  caveats:\n  - 'one'\n");
+        assert_eq!(m.archive, "relationships:\n- id: \"xvus-c\"\n  legs: []\n- id: xvus-a\n  legs: []\n  caveats:\n  - 'one'\n");
         assert!(!m.registry.contains("xvus-a") && !m.registry.contains("xvus-c"));
+
+        // The registry's entry was edited since (or the id was used again):
+        // dropping it would leave that text in neither file.
+        let edited = "relationships:\n- id: \"xvus-c\"\n  legs: []\n  verdict: rejected\n";
+        assert!(moved(REGISTRY, &all, edited, &go).unwrap_err().contains("xvus-c is in the archive already"));
+        // An archive that holds an id twice is not added to.
+        let twice = "relationships:\n- id: old\n  legs: []\n- id: old\n  legs: []\n";
+        assert!(moved(REGISTRY, &all, twice, &go).unwrap_err().contains("old is in the archive twice"));
     }
 
     #[test]
@@ -232,5 +265,12 @@ mod tests {
         let all = ids(&["xvus-a", "xvus-gasd-26dec22-gt3p30", "xvus-c", "xvus-d"]);
         assert!(moved(&REGISTRY.replace("relationships:", "pairs:"), &all, "", &go).unwrap_err().contains("starts with"));
         assert!(moved(REGISTRY, &all, "settled:\n- id: x\n", &go).unwrap_err().contains("archive starts with"));
+
+        // A line that starts like an entry and is the middle of a quoted
+        // string: the YAML reader finds two entries and the text three.
+        let decoy = "relationships:\n- id: xvus-a\n  legs: []\n  note: \"one\n- id: decoy\n  two\"\n- id: xvus-b\n  legs: []\n";
+        let read: Vec<String> = crate::registry_io::parse(decoy).unwrap().pairs.into_iter().map(|p| p.id).collect();
+        assert_eq!(read, ids(&["xvus-a", "xvus-b"]));
+        assert!(moved(decoy, &read, "", &go).unwrap_err().contains("in order"));
     }
 }

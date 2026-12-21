@@ -4,6 +4,7 @@
 //!   arb-roll [--write] [--registry config/registry.yaml] [--rollers config/rollers.yaml]
 //!            [--blackouts config/exit-blackouts.yaml] [--report FILE]
 //!            [--archive config/registry-settled.yaml] [--ledger data/exec/trades.jsonl]
+//!            [--keep-settled]
 //!            [--creds ~/.arbbot-credentials] [--kalshi-key kalshi_recorder]
 //!            [--listing FILE] [--save-listing FILE]
 //!
@@ -25,7 +26,8 @@
 //! again ([`purge`]). Those are named on every run, and moved to `--archive`
 //! in the same write that adds pairs: the restart that loads the new ones is
 //! the one that drops the settled ones, and a run with nothing to add leaves
-//! the registry as the engines read it.
+//! the registry as the engines read it. `--keep-settled` adds pairs and moves
+//! none, for the day a move is what went wrong.
 
 mod plan;
 mod purge;
@@ -46,8 +48,13 @@ use serde_json::json;
 #[path = "../../arb-trader/src/ledger.rs"]
 mod ledger;
 
+/// How many PM-US markets may go unanswered before the rest are left for the
+/// next run.
+const PMUS_UNREAD_MAX: usize = 3;
+
 struct Args {
     write: bool,
+    keep_settled: bool,
     registry: String,
     rollers: String,
     blackouts: String,
@@ -64,6 +71,7 @@ fn args() -> Result<Args, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     let mut a = Args {
         write: false,
+        keep_settled: false,
         registry: "config/registry.yaml".into(),
         rollers: "config/rollers.yaml".into(),
         blackouts: "config/exit-blackouts.yaml".into(),
@@ -81,6 +89,7 @@ fn args() -> Result<Args, String> {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
         match flag.as_str() {
             "--write" => a.write = true,
+            "--keep-settled" => a.keep_settled = true,
             "--registry" => a.registry = value()?,
             "--rollers" => a.rollers = value()?,
             "--blackouts" => a.blackouts = value()?,
@@ -134,29 +143,43 @@ fn settled(a: &Args, fetcher: &venues::Fetcher, pairs: &[purge::Pair], notes: &m
     let status = fetcher.kalshi_statuses(&tickers.into_iter().collect::<Vec<_>>())?;
     let done = purge::kalshi_done(ask, &status);
     let slugs: BTreeSet<&str> = done.iter().flat_map(|p| p.markets(purge::PMUS)).collect();
-    let mut resolved = HashSet::new();
+    let (mut resolved, mut unread) = (HashSet::new(), 0);
     for slug in slugs {
+        // A PM-US that is not answering costs up to a minute a market, and
+        // the new pairs are waiting behind this.
+        if unread == PMUS_UNREAD_MAX {
+            notes.push(format!("PM-US did not answer {unread} times; the markets not yet asked about wait for the next run"));
+            break;
+        }
         match fetcher.pmus_resolved(slug) {
             Ok(true) => drop(resolved.insert(slug.to_string())),
             Ok(false) => {}
-            Err(e) => notes.push(format!("{slug} could not be asked about, so its pair stays: {e}")),
+            Err(e) => {
+                unread += 1;
+                notes.push(format!("{slug} could not be asked about, so its pair stays: {e}"));
+            }
         }
     }
     Ok(purge::settled(done, &resolved))
 }
 
 /// The registry with the `settled` pairs cut out, and where they go. Checked
-/// by reading the cut registry back: the pairs that stay are the ones that
-/// were there, legs and cutoffs unchanged.
-fn cut(a: &Args, old: &registry_io::Loaded, settled: &BTreeSet<String>) -> Result<(registry_io::Loaded, purge::Moved), String> {
+/// by reading both files back as they would be written: the pairs that stay
+/// are the ones that were there, legs and cutoffs unchanged, and the archive
+/// still reads and holds every pair that leaves.
+fn cut(archive_path: &str, old: &registry_io::Loaded, settled: &BTreeSet<String>) -> Result<(registry_io::Loaded, purge::Moved), String> {
     let ids: Vec<String> = old.pairs.iter().map(|p| p.id.clone()).collect();
-    let archive = match std::fs::read_to_string(&a.archive) {
+    let archive = match std::fs::read_to_string(archive_path) {
         Ok(text) => text,
         // No archive yet: the first settled pair starts it.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("{}: {e}", a.archive)),
+        Err(e) => return Err(format!("{archive_path}: {e}")),
     };
     let moved = purge::moved(&old.text, &ids, &archive, settled)?;
+    let archived = registry_io::parse(&moved.archive).map_err(|e| format!("{archive_path} would not read back with them added: {e}"))?;
+    if let Some(id) = moved.ids.iter().find(|id| !archived.held.ids.contains(*id)) {
+        return Err(format!("{archive_path} would not hold {id}"));
+    }
     let kept = registry_io::parse(&moved.registry).map_err(|e| format!("the registry without them would not read back: {e}"))?;
     let stays = |id: &str| !settled.contains(id);
     let same_pairs = kept.pairs.iter().eq(old.pairs.iter().filter(|p| stays(&p.id)));
@@ -214,18 +237,18 @@ fn run() -> Result<(), String> {
 
     let mut settled_notes = Vec::new();
     let settled = match &fetcher {
-        Some(f) => settled(&a, f, &old.pairs, &mut settled_notes).unwrap_or_else(|e| {
+        Some(f) if !a.keep_settled => settled(&a, f, &old.pairs, &mut settled_notes).unwrap_or_else(|e| {
             flagged.push(format!("settled pairs could not be worked out, so none moves this run: {e}"));
             BTreeSet::new()
         }),
-        None => BTreeSet::new(),
+        _ => BTreeSet::new(),
     };
     // Settled pairs leave in the write that adds pairs, and in no other. A
     // cut that cannot be made cleanly is flagged and the adds go ahead.
     let kept = if plan.add.is_empty() || settled.is_empty() {
         None
     } else {
-        cut(&a, &old, &settled).map_err(|e| flagged.push(format!("the settled pairs stay in the registry this run: {e}"))).ok()
+        cut(&a.archive, &old, &settled).map_err(|e| flagged.push(format!("the settled pairs stay in the registry this run: {e}"))).ok()
     };
     let base = kept.as_ref().map_or(&old, |(kept, _)| kept);
 
@@ -277,9 +300,16 @@ fn run() -> Result<(), String> {
             let new_text = registry_io::appended(base, &plan.add)?;
             let bak = format!("{}.bak-roll-{}", a.registry, stamp.replace([':', '-'], ""));
             std::fs::write(&bak, &old.text).map_err(|e| format!("{bak}: {e}"))?;
+            // Somebody else may have edited the registry since it was read.
+            let unchanged = || match std::fs::read_to_string(&a.registry) {
+                Ok(current) if current == old.text => Ok(()),
+                Ok(_) => Err(format!("{} changed while this ran; nothing written to it or the archive", a.registry)),
+                Err(e) => Err(format!("{}: {e}", a.registry)),
+            };
             // The archive first: a pair may be in both files for a moment,
             // never in neither.
             if let Some((_, moved)) = &kept {
+                unchanged()?;
                 registry_io::write_atomic(&a.archive, &moved.archive, &|tmp| {
                     let text = std::fs::read_to_string(tmp).map_err(|e| e.to_string())?;
                     let back = registry_io::parse(&text).map_err(|e| format!("the archive would not read back: {e}"))?;
@@ -300,9 +330,7 @@ fn run() -> Result<(), String> {
                 if let Some(e) = plan.add.iter().find(|e| !reg.get(&e.id).is_some_and(arb_registry::Relationship::tradable)) {
                     return Err(format!("{} would not read back as tradable", e.id));
                 }
-                // Somebody else may have edited the registry since it was read.
-                let current = std::fs::read_to_string(&a.registry).map_err(|e| e.to_string())?;
-                (current == old.text).then_some(()).ok_or_else(|| format!("{} changed while this ran; nothing added", a.registry))
+                unchanged()
             })?;
             println!("{}: {} -> {want} pairs (backup {bak})", a.registry, old.held.ids.len());
             backup = Some(bak);
@@ -334,5 +362,65 @@ fn main() {
     if let Err(e) = run() {
         eprintln!("arb-roll: {e}");
         exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGISTRY: &str = "relationships:\n\
+        - id: xvus-a\n  legs:\n  - venue: kalshi\n    market_id: KXA-1\n  - venue: polymarket_us\n    market_id: a-1\n\
+        - id: 'xvus-gasd-26dec22-gt3p30'\n  legs:\n  - venue: kalshi\n    market_id: KXG-1\n  roll:\n    stop: 5\n    why: w\n\
+        - id: xvus-c\n  legs: []\n";
+
+    /// A file of this test's own, holding `text`; `None` for no file there.
+    fn archive(name: &str, text: Option<&str>) -> String {
+        let path = std::env::temp_dir().join(format!("arb-roll-test-{}-{name}.yaml", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        if let Some(text) = text {
+            std::fs::write(&path, text).unwrap();
+        }
+        path.to_string_lossy().into_owned()
+    }
+
+    fn ids(of: &[&str]) -> BTreeSet<String> {
+        of.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_cut_leaves_the_other_pairs_as_they_were_and_archives_the_rest() {
+        let old = registry_io::parse(REGISTRY).unwrap();
+        let (kept, moved) = cut(&archive("none", None), &old, &ids(&["xvus-gasd-26dec22-gt3p30"])).unwrap();
+        assert_eq!(kept.pairs.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["xvus-a", "xvus-c"]);
+        assert!(kept.rolled.is_empty());
+        assert_eq!(kept.held.legs[&("kalshi".to_string(), "KXA-1".to_string())], "xvus-a");
+        assert_eq!(moved.ids, ["xvus-gasd-26dec22-gt3p30"]);
+        let archived = registry_io::parse(&moved.archive).unwrap();
+        assert_eq!((archived.pairs.len(), archived.rolled.len()), (1, 1));
+        // Onto an archive that holds other pairs: they stay, and it still reads.
+        let path = archive("some", Some("relationships:\n- id: old\n  legs: []\n"));
+        let (_, moved) = cut(&path, &old, &ids(&["xvus-a", "xvus-c"])).unwrap();
+        let archived: Vec<String> = registry_io::parse(&moved.archive).unwrap().pairs.into_iter().map(|p| p.id).collect();
+        assert_eq!(archived, ["old", "xvus-a", "xvus-c"]);
+    }
+
+    /// Whatever is wrong with the archive is found before anything is
+    /// written, so the run can flag it and still add its pairs.
+    #[test]
+    fn an_archive_that_would_not_read_back_stops_the_cut_not_the_run() {
+        let old = registry_io::parse(REGISTRY).unwrap();
+        let go = ids(&["xvus-a"]);
+        // Not YAML below its first line.
+        let path = archive("broken", Some("relationships:\n- id: old\n  legs: [\n"));
+        assert!(cut(&path, &old, &go).err().unwrap().contains("would not read back with them added"));
+        // An entry the reader cannot take: a leg with no market.
+        let path = archive("legless", Some("relationships:\n- id: old\n  legs:\n  - venue: kalshi\n"));
+        assert!(cut(&path, &old, &go).err().unwrap().contains("would not read back with them added"));
+        // The same id twice, as an append with no check would leave it.
+        let path = archive("twice", Some("relationships:\n- id: old\n  legs: []\n- id: old\n  legs: []\n"));
+        assert!(cut(&path, &old, &go).err().unwrap().contains("old is in the archive twice"));
+        // Not a file that can be read at all.
+        assert!(cut(&std::env::temp_dir().to_string_lossy(), &old, &go).is_err());
     }
 }

@@ -183,7 +183,10 @@ def main():
     kept_text = header + "".join(b for i, b in blocks if i not in move)
     archive = Path(a.archive)
     old_archive = archive.read_text() if archive.exists() else "relationships:\n"
-    archive_text = old_archive + "".join(b for i, b in blocks if i in move)
+    # arb-roll archives a pair before it cuts it; if the registry was then put
+    # back, the pair is in both files and must not be archived a second time.
+    fresh = move - {i for i, _ in split(old_archive)[1]}
+    archive_text = old_archive + "".join(b for i, b in blocks if i in fresh)
 
     # Re-parse both before writing: every entry lands in exactly one file, unchanged.
     kept = yaml.safe_load(kept_text)["relationships"]
@@ -193,9 +196,10 @@ def main():
         raise SystemExit("kept ids are not the registry minus the move set; nothing written")
     if any(r != before[r["id"]] for r in kept):
         raise SystemExit("a kept entry changed; nothing written")
-    if sorted(r["id"] for r in moved[len(moved) - len(move):]) != sorted(move):
+    tail = moved[len(moved) - len(fresh):]
+    if sorted(r["id"] for r in tail) != sorted(fresh):
         raise SystemExit("archive tail is not the move set; nothing written")
-    if any(r != before[r["id"]] for r in moved[len(moved) - len(move):]):
+    if any(r != before[r["id"]] for r in tail):
         raise SystemExit("an archived entry changed; nothing written")
 
     if not a.write:

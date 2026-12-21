@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Add the new instances of the recurring market families and put them live.
 #
-#   scripts/roll.sh          add, restart, verify
-#   scripts/roll.sh --dry    print what would be added; change nothing
+#   scripts/roll.sh                  add, restart, verify
+#   scripts/roll.sh --dry            print what would be added; change nothing
+#   scripts/roll.sh --keep-settled   add, and move no settled pair out
 #
 # `arb-roll --write` appends the new pairs to config/registry.yaml (and their
 # entry cutoffs to config/exit-blackouts.roll.yaml first), and in the same
@@ -49,7 +50,9 @@ DASH=arbbot-dash-rs.service
 if [[ ${1:-} == --dry ]]; then
   exec "$BIN"
 fi
-[[ $# -eq 0 ]] || { echo "usage: roll.sh [--dry]" >&2; exit 1; }
+KEEP=()
+[[ ${1:-} == --keep-settled ]] && { KEEP=(--keep-settled); shift; }
+[[ $# -eq 0 ]] || { echo "usage: roll.sh [--dry | --keep-settled]" >&2; exit 1; }
 
 say() { echo "[roll.sh] $*"; }
 
@@ -84,7 +87,7 @@ if [[ -e $FAILED ]]; then
   exit 1
 fi
 
-"$BIN" --write --report "$REPORT" || { say "arb-roll failed; nothing restarted"; exit 1; }
+"$BIN" --write --report "$REPORT" "${KEEP[@]}" || { say "arb-roll failed; nothing restarted"; exit 1; }
 
 added=$(jq '.added | length' "$REPORT")
 moved_out=$(jq '(.moved_out // []) | length' "$REPORT")
