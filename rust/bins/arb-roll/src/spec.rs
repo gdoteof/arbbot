@@ -371,6 +371,8 @@ families:
         // PM-US's slug carries the release day; Kalshi's text cannot.
         assert!(broken("in {month}, then", "in {month} out on {release}, then").contains("{release}"));
         assert!(broken("entries_stop: midnight", "resolves_days_after_date: 1\n    entries_stop: midnight").contains("resolves that day"));
+        // Every wording of PM-US's rule names the release day, or none does.
+        assert!(broken("out on {release}.\"]", "out on {release}.\", \"Yes above {strike}% for {month}.\"]").contains("in some of pmus.rules"));
         // A month says when a period starts, so both venues must say it.
         assert!(broken("for {month}, out", "for {date}, out").contains("{date0}"));
         assert!(broken("tag: gas", "tag: gas\n      event_date: yyyy").contains("event_date"));

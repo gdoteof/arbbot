@@ -27,7 +27,9 @@
 #   kalshi.rules_secondary     Kalshi's second rule text; a list where Kalshi has carried
 #                              more than one wording under the same primary text
 #   kalshi.other_rules         the text of another product listed under the same series,
-#                              so its markets are passed over and not flagged as reworded
+#                              so its markets are passed over and not flagged as reworded.
+#                              One that names the period a PM-US market of the family
+#                              does is flagged: that is the family's market, reworded
 #   pmus.event_prefix          the event's slug up to its date; `{mon}` stands for one
 #                              word of it, as in `uscpi-{mon}-mom-`
 #   pmus.event_date            `mm-yyyy` where the slug ends in a month, not a day
@@ -36,7 +38,10 @@
 #                              figure published to two decimals)
 #   weekdays_only              the figure is published on weekdays only, so a period
 #                              that stops on a Friday is the one that stops on the
-#                              Sunday after it, inside one month
+#                              Sunday after it, and one that starts on a Monday the one
+#                              that starts on the Saturday before, inside one month.
+#                              Entries stop for the last weekday's figure. A month
+#                              that ends on a weekday holiday is not paired
 #   resolves_days_after_date   the day the figure is published, relative to {date}
 #   entries_stop               `midnight`: 00:00 ET on the day Kalshi stops trading;
 #                              `24h`, `1h`: that long before Kalshi stops trading
@@ -870,6 +875,10 @@ families:
         Same strike, same direction, same one-decimal BLS value for the month in the rule text on
         both venues; revisions ignored on both.
       - >-
+        RESIDUAL: PM-US's text says the seasonally adjusted change; Kalshi's does not say which.
+        BLS's release states the month's change seasonally adjusted, and for November 2026 both
+        venues settled on the same -0.1.
+      - >-
         RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
         months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi
         extends its expiration.
@@ -964,6 +973,9 @@ families:
         Same strike, same direction, same one-decimal BLS value for the month in the rule text on
         both venues; revisions ignored on both.
       - >-
+        RESIDUAL: PM-US's text says before seasonal adjustment; Kalshi's does not say which. BLS's
+        release states the twelve-month change before seasonal adjustment.
+      - >-
         RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
         months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi
         extends its expiration.
@@ -1012,6 +1024,9 @@ families:
       - >-
         Same strike, same direction, same one-decimal BLS value for the month in the rule text on
         both venues; revisions ignored on both.
+      - >-
+        RESIDUAL: PM-US's text says before seasonal adjustment; Kalshi's does not say which. BLS's
+        release states the twelve-month change before seasonal adjustment.
       - >-
         RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
         months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi

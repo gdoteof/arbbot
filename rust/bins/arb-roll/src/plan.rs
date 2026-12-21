@@ -178,17 +178,28 @@ struct Key {
     strike: Option<i64>,
 }
 
+fn weekend(day: i64) -> bool {
+    // Epoch day 0 was a Thursday.
+    (day + 3).rem_euclid(7) >= 5
+}
+
 /// The end of a period moved out over the weekend days beyond it, as far as
 /// its month goes: with no figure on a weekend, "Oct 1 to Oct 30" (a Friday)
 /// and "October" are one period. `step` is 1 for a last day, -1 for a first.
 fn over_weekend(mut day: i64, step: i64) -> i64 {
-    // Epoch day 0 was a Thursday.
-    let weekend = |d: i64| (d + 3).rem_euclid(7) >= 5;
     let month = |d: i64| iso_from_day(d)[..7].to_string();
     while weekend(day + step) && month(day + step) == month(day) {
         day += step;
     }
     day
+}
+
+/// A period's last and first day as both venues of the family would name it.
+fn period(f: &Family, date: i64, date0: Option<i64>) -> (i64, Option<i64>) {
+    match f.weekdays_only {
+        true => (over_weekend(date, 1), date0.map(|d| over_weekend(d, -1))),
+        false => (date, date0),
+    }
 }
 
 /// `shift` is how much of the family's strike offset this venue's strike
@@ -204,10 +215,7 @@ fn key(f: &Family, r: &Read, date: i64, shift: i64) -> Option<Key> {
     if f.strike_offset != 0 && r.strike.is_some_and(|s| s % f.strike_unit != 0) {
         return None;
     }
-    let (date, date0) = match f.weekdays_only {
-        true => (over_weekend(date, 1), r.date0.map(|d| over_weekend(d, -1))),
-        false => (date, r.date0),
-    };
+    let (date, date0) = period(f, date, r.date0);
     Some(Key { date, date0, name, artist, strike: r.strike.map(|s| s + shift * f.strike_unit) })
 }
 
@@ -338,10 +346,12 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
 
     // ---- Kalshi: every market of the series, read against the template.
     let mut k_side = Vec::new();
+    let mut k_others = Vec::new();
     let mut k_events: BTreeMap<&str, (usize, usize, &KalshiMarket)> = BTreeMap::new();
     for m in listing.kalshi.get(&f.series).into_iter().flatten() {
         let key = kalshi_key(f, m);
-        if key.is_none() && f.k_other.iter().any(|t| t.capture(&m.rules_primary).is_some()) {
+        if let Some(caps) = f.k_other.iter().filter(|_| key.is_none()).find_map(|t| t.capture(&m.rules_primary)) {
+            k_others.push((m, caps));
             continue;
         }
         if m.status == "active" {
@@ -409,6 +419,20 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
         &mut notes,
     );
 
+    // A market in another product's words is passed over, unless it names
+    // the very period a PM-US market of this family does: that is this
+    // family's market, reworded.
+    for (m, caps) in k_others.iter().filter(|(m, _)| m.status == "active") {
+        let Some(named) = read(caps).and_then(|r| Some(period(f, r.date?, r.date0))) else { continue };
+        if let Some(p) = p_by.iter().find_map(|(k, p)| ((k.date, k.date0) == named).then_some(p)) {
+            flags.insert(format!(
+                "{label}: Kalshi event {} is in the words of another product of its series, yet names the period \
+                 PM-US's {} does; a reworded rule, not paired",
+                m.event_ticker, p.event_slug
+            ));
+        }
+    }
+
     let (mut paired, mut already, mut late, mut added) = (0usize, 0usize, BTreeSet::new(), 0usize);
     for (key, k) in &k_by {
         let Some(p) = p_by.get(key) else { continue };
@@ -453,16 +477,22 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
         }
         let Some((film, event_day)) = event_of.get(p.slug.as_str()) else { continue };
         let resolves = if f.by_release { *event_day } else { key.date + f.resolves_after };
+        // The day the last figure comes out. With none on a weekend, a period
+        // that ends on one was decided on the Friday.
+        let mut reveal = resolves;
+        while f.weekdays_only && weekend(reveal) {
+            reveal -= 1;
+        }
         // The day Kalshi's last trading second falls on: a close at 00:00 sharp
         // is the day before, like one at 23:59.
         let last_day = et_day(k.close_ts - 1);
-        let gap = resolves - last_day;
+        let gap = reveal - last_day;
         if !(0..=2).contains(&gap) {
             flags.insert(format!(
                 "{label}: {} stops trading {}, {gap} day(s) before the {} its rule text resolves on; not added",
                 k.event_ticker,
                 fmt_z(k.close_ts),
-                iso_from_day(resolves)
+                iso_from_day(reveal)
             ));
             continue;
         }
@@ -489,7 +519,7 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
             Stop::Midnight => et_midnight(last_day),
             Stop::HoursBeforeClose(h) => k.close_ts - h * 3600,
         }
-        .min(et_midnight(resolves));
+        .min(et_midnight(reveal));
         if stop - now < MIN_LIFE_S {
             late.insert(format!("{} (entries stop {})", k.event_ticker, fmt_z(stop)));
             continue;
@@ -1149,6 +1179,19 @@ mod tests {
         assert_eq!(legs(e), ("KX10YRDIRHM-26DEC31H-T5.14", "tenyc-10yr-hi-mth-01-2027-gte5pt15"));
         // Entries stop at the start of Kalshi's last trading day, the Friday.
         assert_eq!(fmt_z(e.roll.stop), "2027-01-29T05:00:00Z");
+        // The month's last rate is the Friday's, and that is the day the
+        // cutoff guards. A Kalshi close on the Thursday is a day ahead of it,
+        // and entries stop with Kalshi.
+        let p = moved("Jan 1, 2027", "Jan 29, 2027", "2027-01-28T20:30:00Z", "January, 2027", "mth-01-2027");
+        assert_eq!(p.flagged, Vec::<String>::new());
+        assert_eq!(fmt_z(find(&p, "xvus-ustm-27jan31-10y-hi-gte5p15").roll.stop), "2027-01-28T05:00:00Z");
+        // A Kalshi that traded on into the Saturday would be trading with the
+        // Friday's rate out, and a cutoff at Saturday 00:00 ET would come
+        // after it. Flagged, as any close after the figure's day is.
+        let p = moved("Jan 1, 2027", "Jan 29, 2027", "2027-01-30T15:00:00Z", "January, 2027", "mth-01-2027");
+        assert_eq!(ids_of(&p, "ustm"), Vec::<&str>::new());
+        assert_eq!(p.flagged.len(), 3, "{:?}", p.flagged);
+        assert!(p.flagged.iter().all(|f| f.contains("-1 day(s) before the 2027-01-29")), "{:?}", p.flagged);
         // August 2027 starts on a Sunday, and Kalshi might start on the Monday.
         let p = moved("Aug 2, 2027", "Aug 31, 2027", "2027-08-31T19:30:00Z", "August, 2027", "mth-08-2027");
         assert_eq!(ids_of(&p, "ustm").len(), 3);
@@ -1169,20 +1212,40 @@ mod tests {
         // A start on the Tuesday leaves out Monday the 2nd.
         apart(moved("Aug 3, 2027", "Aug 31, 2027", "2027-08-31T19:30:00Z", "August, 2027", "mth-08-2027"));
         // May 2027 ends on a Monday. It is a holiday, and nothing here knows
-        // that: a weekday between the two ends is left for a person.
+        // that: with a weekday between the two ends the month is not paired,
+        // and nothing says so. It is found as any unpaired market is.
         apart(moved("May 1, 2027", "May 28, 2027", "2027-05-28T19:30:00Z", "May, 2027", "mth-05-2027"));
         // Another month on the two venues.
         apart(moved("Jan 1, 2027", "Jan 29, 2027", "2027-01-29T20:30:00Z", "February, 2027", "mth-02-2027"));
-        // The fuel families are published every day and take no such latitude.
+        // The fuel families are published every day and take no such
+        // latitude: a range to Friday the 25th is not one to Sunday the 27th.
         let mut pages = monthly();
-        reword(&mut pages, &["KXAAAGASMAXM"], &[], &[("December 31, 2026", "December 26, 2026")]);
+        reword(&mut pages, &["KXAAAGASMAXM"], &[], &[("through December 31, 2026", "through December 25, 2026"), ("2026-12-31T04:59:00Z", "2026-12-25T04:59:00Z")]);
+        let to_27th = ("$3.6000 for any date from December 1, 2026 to December 31, 2026", "$3.6000 for any date from December 1, 2026 to December 27, 2026");
+        reword(&mut pages, &[], &["gas"], &[to_27th, ("usgas-highm-2026-12-31", "usgas-highm-2026-12-27")]);
         let p = planned(&pages, &Held::default(), monthly_now());
-        assert!(!p.add.iter().any(|e| e.id.contains("-max-")), "Dec 26, 2026 is a Saturday");
+        assert_eq!(p.flagged, Vec::<String>::new());
+        assert!(!p.add.iter().any(|e| e.id.contains("-max-")));
+        assert_eq!(ids_of(&p, "gasm").len(), 3, "the month's low and its last day are as they were");
+    }
+
+    /// The quarter's Treasury range is listed under the month's series. It is
+    /// another product and is passed over. The month's own market written in
+    /// the quarter's words is a reworded rule, and a person hears of it.
+    #[test]
+    fn a_month_in_a_sibling_products_words_is_flagged() {
+        let mut pages = monthly();
+        reword(&mut pages, &["KX10YRDIRHM"], &[], &[("for the 10-year U.S. Treasury is above", "for the 10Y U.S. Treasury is above")]);
+        let p = planned(&pages, &Held::default(), monthly_now());
+        assert!(!p.add.iter().any(|e| e.id.contains("-10y-hi-")));
+        assert_eq!(p.flagged.len(), 1, "{:?}", p.flagged);
+        assert!(p.flagged[0].contains("KX10YRDIRHM-26DEC31H") && p.flagged[0].contains("10yr-hi-mth-12-2026"), "{:?}", p.flagged);
+        assert_eq!(ids_of(&p, "ustm").len(), 2);
     }
 
     /// PM-US files a CPI or jobs event under the day the figure comes out and
     /// names that day in its text. A text and a slug that disagree are not
-    /// one release, and a slug that only looks like the family's is not its.
+    /// one release.
     #[test]
     fn the_release_day_is_the_one_in_pm_uss_slug_and_text() {
         let mut pages = monthly();
