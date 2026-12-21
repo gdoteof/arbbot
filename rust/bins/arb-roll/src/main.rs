@@ -1,7 +1,9 @@
-//! arb-roll — add the new instances of the recurring market families.
+//! arb-roll — add the new instances of the recurring market families, and
+//! take the settled pairs out.
 //!
 //!   arb-roll [--write] [--registry config/registry.yaml] [--rollers config/rollers.yaml]
 //!            [--blackouts config/exit-blackouts.yaml] [--report FILE]
+//!            [--archive config/registry-settled.yaml] [--ledger data/exec/trades.jsonl]
 //!            [--creds ~/.arbbot-credentials] [--kalshi-key kalshi_recorder]
 //!            [--listing FILE] [--save-listing FILE]
 //!
@@ -18,18 +20,31 @@
 //! appends the new pairs to the registry, in that order, so no pair can be in
 //! the registry without its cutoff. The engines read the registry at start;
 //! `scripts/roll.sh` restarts them.
+//!
+//! A pair that has paid on both venues and holds no open lot can never trade
+//! again ([`purge`]). Those are named on every run, and moved to `--archive`
+//! in the same write that adds pairs: the restart that loads the new ones is
+//! the one that drops the settled ones, and a run with nothing to add leaves
+//! the registry as the engines read it.
 
 mod plan;
+mod purge;
 mod registry_io;
 mod spec;
 mod template;
 mod time;
 mod venues;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::process::exit;
 
 use serde_json::json;
+
+// The engine's own ledger module, compiled in rather than re-implemented:
+// "no open lot" here has to mean what it means to the engine's caps.
+#[allow(dead_code)]
+#[path = "../../arb-trader/src/ledger.rs"]
+mod ledger;
 
 struct Args {
     write: bool,
@@ -37,6 +52,8 @@ struct Args {
     rollers: String,
     blackouts: String,
     report: Option<String>,
+    archive: String,
+    ledger: String,
     creds: String,
     kalshi_key: String,
     listing: Option<String>,
@@ -51,6 +68,8 @@ fn args() -> Result<Args, String> {
         rollers: "config/rollers.yaml".into(),
         blackouts: "config/exit-blackouts.yaml".into(),
         report: None,
+        archive: "config/registry-settled.yaml".into(),
+        ledger: "data/exec/trades.jsonl".into(),
         creds: format!("{home}/.arbbot-credentials"),
         // The retired Python recorder's key: nothing live spends its budget.
         kalshi_key: "kalshi_recorder".into(),
@@ -66,6 +85,8 @@ fn args() -> Result<Args, String> {
             "--rollers" => a.rollers = value()?,
             "--blackouts" => a.blackouts = value()?,
             "--report" => a.report = Some(value()?),
+            "--archive" => a.archive = value()?,
+            "--ledger" => a.ledger = value()?,
             "--creds" => a.creds = value()?,
             "--kalshi-key" => a.kalshi_key = value()?,
             "--listing" => a.listing = Some(value()?),
@@ -78,12 +99,7 @@ fn args() -> Result<Args, String> {
 
 /// The venues' pages for every family. A series or tag that cannot be fetched
 /// is flagged and left out, and its families are skipped this run.
-fn fetch(a: &Args, families: &[spec::Family], flagged: &mut Vec<String>) -> Result<venues::Pages, String> {
-    if let Some(path) = &a.listing {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        return serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"));
-    }
-    let fetcher = venues::Fetcher::new(std::path::Path::new(&a.creds), &a.kalshi_key)?;
+fn fetch(fetcher: &venues::Fetcher, families: &[spec::Family], flagged: &mut Vec<String>) -> venues::Pages {
     let mut pages = venues::Pages::default();
     let mut unread = BTreeSet::new();
     for f in families {
@@ -104,7 +120,51 @@ fn fetch(a: &Args, families: &[spec::Family], flagged: &mut Vec<String>) -> Resu
             Err(e) => flagged.push(format!("{} could not be fetched, so it is skipped this run: {e}", f.series)),
         }
     }
-    Ok(pages)
+    pages
+}
+
+/// The ids of the pairs that can never trade again ([`purge`]): the ledger is
+/// read and both venues are asked. A PM-US market that cannot be read counts
+/// as live and is noted; anything else that fails is an error, and nothing
+/// moves on a run that could not ask.
+fn settled(a: &Args, fetcher: &venues::Fetcher, pairs: &[purge::Pair], notes: &mut Vec<String>) -> Result<BTreeSet<String>, String> {
+    let open = ledger::open_exposure(ledger::read(&a.ledger)?);
+    let ask = purge::askable(pairs, &open);
+    let tickers: BTreeSet<&str> = ask.iter().flat_map(|p| p.markets(purge::KALSHI)).collect();
+    let status = fetcher.kalshi_statuses(&tickers.into_iter().collect::<Vec<_>>())?;
+    let done = purge::kalshi_done(ask, &status);
+    let slugs: BTreeSet<&str> = done.iter().flat_map(|p| p.markets(purge::PMUS)).collect();
+    let mut resolved = HashSet::new();
+    for slug in slugs {
+        match fetcher.pmus_resolved(slug) {
+            Ok(true) => drop(resolved.insert(slug.to_string())),
+            Ok(false) => {}
+            Err(e) => notes.push(format!("{slug} could not be asked about, so its pair stays: {e}")),
+        }
+    }
+    Ok(purge::settled(done, &resolved))
+}
+
+/// The registry with the `settled` pairs cut out, and where they go. Checked
+/// by reading the cut registry back: the pairs that stay are the ones that
+/// were there, legs and cutoffs unchanged.
+fn cut(a: &Args, old: &registry_io::Loaded, settled: &BTreeSet<String>) -> Result<(registry_io::Loaded, purge::Moved), String> {
+    let ids: Vec<String> = old.pairs.iter().map(|p| p.id.clone()).collect();
+    let archive = match std::fs::read_to_string(&a.archive) {
+        Ok(text) => text,
+        // No archive yet: the first settled pair starts it.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("{}: {e}", a.archive)),
+    };
+    let moved = purge::moved(&old.text, &ids, &archive, settled)?;
+    let kept = registry_io::parse(&moved.registry).map_err(|e| format!("the registry without them would not read back: {e}"))?;
+    let stays = |id: &str| !settled.contains(id);
+    let same_pairs = kept.pairs.iter().eq(old.pairs.iter().filter(|p| stays(&p.id)));
+    let same_rolls = kept.rolled.iter().eq(old.rolled.iter().filter(|(id, _)| stays(id)));
+    if !same_pairs || !same_rolls || moved.ids.len() != settled.len() {
+        return Err("the registry without them would not be the other pairs, unchanged".into());
+    }
+    Ok((kept, moved))
 }
 
 fn run() -> Result<(), String> {
@@ -115,7 +175,19 @@ fn run() -> Result<(), String> {
     let old = registry_io::parse(&registry_text).map_err(|e| format!("{}: {e}", a.registry))?;
 
     let mut flagged = Vec::new();
-    let pages = fetch(&a, &families, &mut flagged)?;
+    // A listing replayed from a file is planned offline: no venue is asked.
+    let fetcher = match &a.listing {
+        Some(_) => None,
+        None => Some(venues::Fetcher::new(std::path::Path::new(&a.creds), &a.kalshi_key)?),
+    };
+    let pages = match (&a.listing, &fetcher) {
+        (Some(path), _) => {
+            let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))?
+        }
+        (None, Some(f)) => fetch(f, &families, &mut flagged),
+        (None, None) => unreachable!("a run without a listing file has a fetcher"),
+    };
     if let Some(path) = &a.save_listing {
         let text = serde_json::to_string(&pages).map_err(|e| e.to_string())?;
         std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
@@ -140,7 +212,24 @@ fn run() -> Result<(), String> {
     let mut plan = plan::plan(&families, &listing, &old.held, now, &stamp[..10]);
     flagged.append(&mut plan.flagged);
 
-    let rolled = old.rolled.iter().map(|(id, r)| (id.as_str(), r)).chain(plan.add.iter().map(|e| (e.id.as_str(), &e.roll)));
+    let mut settled_notes = Vec::new();
+    let settled = match &fetcher {
+        Some(f) => settled(&a, f, &old.pairs, &mut settled_notes).unwrap_or_else(|e| {
+            flagged.push(format!("settled pairs could not be worked out, so none moves this run: {e}"));
+            BTreeSet::new()
+        }),
+        None => BTreeSet::new(),
+    };
+    // Settled pairs leave in the write that adds pairs, and in no other. A
+    // cut that cannot be made cleanly is flagged and the adds go ahead.
+    let kept = if plan.add.is_empty() || settled.is_empty() {
+        None
+    } else {
+        cut(&a, &old, &settled).map_err(|e| flagged.push(format!("the settled pairs stay in the registry this run: {e}"))).ok()
+    };
+    let base = kept.as_ref().map_or(&old, |(kept, _)| kept);
+
+    let rolled = base.rolled.iter().map(|(id, r)| (id.as_str(), r)).chain(plan.add.iter().map(|e| (e.id.as_str(), &e.roll)));
     let rows = plan::blackout_rows(rolled, now)?;
     let blackouts = plan::blackout_yaml(&rows);
     let blackouts_path = arb_core::roll::blackouts_path(&a.blackouts);
@@ -152,12 +241,24 @@ fn run() -> Result<(), String> {
     for e in &plan.add {
         println!("  {}  {} = {}  entries stop {}", e.id, e.legs[0].market_id, e.legs[1].market_id, time::fmt_z(e.roll.stop));
     }
+    println!(
+        "\nSETTLED {} pair(s){}",
+        settled.len(),
+        match (settled.is_empty(), kept.is_some()) {
+            (true, _) => "",
+            (false, true) => ": they move out with this roll",
+            (false, false) => ": they move out with the next roll that adds pairs",
+        }
+    );
+    for id in &settled {
+        println!("  {id}");
+    }
     println!("\nFLAGGED {}", flagged.len());
     for f in &flagged {
         println!("  {f}");
     }
     println!("\nnotes");
-    for n in &plan.notes {
+    for n in plan.notes.iter().chain(&settled_notes) {
         println!("  {n}");
     }
     println!("\n{blackouts_path}: {} row(s){}", rows.len(), if blackouts_changed { ", changed" } else { ", unchanged" });
@@ -173,10 +274,23 @@ fn run() -> Result<(), String> {
             })?;
         }
         if !plan.add.is_empty() {
-            let new_text = registry_io::appended(&old, &plan.add)?;
+            let new_text = registry_io::appended(base, &plan.add)?;
             let bak = format!("{}.bak-roll-{}", a.registry, stamp.replace([':', '-'], ""));
             std::fs::write(&bak, &old.text).map_err(|e| format!("{bak}: {e}"))?;
-            let want = old.held.ids.len() + plan.add.len();
+            // The archive first: a pair may be in both files for a moment,
+            // never in neither.
+            if let Some((_, moved)) = &kept {
+                registry_io::write_atomic(&a.archive, &moved.archive, &|tmp| {
+                    let text = std::fs::read_to_string(tmp).map_err(|e| e.to_string())?;
+                    let back = registry_io::parse(&text).map_err(|e| format!("the archive would not read back: {e}"))?;
+                    match moved.ids.iter().find(|id| !back.held.ids.contains(*id)) {
+                        Some(id) => Err(format!("the archive would not hold {id}")),
+                        None => Ok(()),
+                    }
+                })?;
+                println!("{}: holds the {} settled pair(s) leaving the registry", a.archive, moved.ids.len());
+            }
+            let want = base.held.ids.len() + plan.add.len();
             registry_io::write_atomic(&a.registry, &new_text, &|tmp| {
                 // What the engines will read, through the loader they use.
                 let reg = arb_registry::Registry::load(tmp)?;
@@ -201,10 +315,12 @@ fn run() -> Result<(), String> {
         "pairs_before": old.held.ids.len(),
         "stems": arb_core::roll::STEMS,
         "added": plan.add.iter().map(|e| &e.id).collect::<Vec<_>>(),
+        "settled": &settled,
+        "moved_out": kept.as_ref().filter(|_| backup.is_some()).map_or(&[][..], |(_, moved)| moved.ids.as_slice()),
         "registry_backup": backup,
         "blackout_rows": rows.len(),
         "flagged": flagged,
-        "notes": plan.notes,
+        "notes": plan.notes.iter().chain(&settled_notes).collect::<Vec<_>>(),
     });
     let Some(path) = &a.report else { return Ok(()) };
     if let Some(dir) = std::path::Path::new(path).parent() {
