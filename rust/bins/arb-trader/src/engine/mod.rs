@@ -243,6 +243,9 @@ pub struct AprCfg {
     /// Explicit `--max-apr`: a ceiling on the blended book APR the marks
     /// support, or None for no ceiling. See [`bar_in_force`].
     pub max_apr: Option<f64>,
+    /// Explicit `--gap-floor`, or None for no gap override
+    /// (`crate::apply_gap`).
+    pub gap_floor: Option<f64>,
     /// Explicit `--apr-asof`, or None for "today", re-derived each refresh so
     /// the hurdle follows the calendar across a multi-day run.
     pub asof: Option<String>,
@@ -592,6 +595,15 @@ struct Engine {
     /// A fill opened exposure since the last feed line finished, so resting
     /// quotes may no longer pass the gate (`pull_refused_quotes`).
     entry_filled: bool,
+    /// (relationship, contracts) of every entry fill since the last feed line
+    /// finished, for `gap_after_fill`.
+    gap_filled: Vec<(String, i64)>,
+    /// Contracts of gap-override sleeve left, as `crate::apply_gap` last
+    /// counted it and less what has filled since.
+    gap_sleeve_left: i64,
+    /// Relationships the gap override is installed on, as of the last
+    /// `apr_tick`.
+    gap_quoters: usize,
     /// (order id, contracts, fill time) of every entry fill since the last
     /// feed line finished, for the quoter resting that order
     /// (`Quoter::on_fill`).
@@ -949,6 +961,9 @@ impl Engine {
             distrusted: std::collections::BTreeSet::new(),
             blacked_out: std::collections::BTreeMap::new(),
             entry_filled: false,
+            gap_filled: Vec::new(),
+            gap_sleeve_left: 0,
+            gap_quoters: 0,
             quote_fills: Vec::new(),
             kalshi_ladders: std::collections::BTreeMap::new(),
             unwind_seen: None,
@@ -1158,6 +1173,37 @@ impl Engine {
         for q in quoters.iter_mut() {
             q.cancel_all(&mut self.cx, self.last_now, &mut self.intents);
             self.drain_intents(Some(&q.rel));
+        }
+    }
+
+    /// Entry fills opened exposure, so the gap override (`crate::apply_gap`)
+    /// has less room than it was sized with: on each filled pair, and in the
+    /// sleeve every pair shares. Sized again here and not on the next
+    /// `apr_tick`, because a quote resting more than the room left is a clip
+    /// that could fill inside that minute.
+    ///
+    /// The sleeve counts what `apply_gap` counts: every pair the override
+    /// applies to, installed there just now or not.
+    fn gap_after_fill(&mut self, quoters: &mut [Quoter], filled: Vec<(String, i64)>, floor: f64) {
+        let Some(rv) = self.cfg.risk.clone() else { return };
+        for (rel_id, qty) in &filled {
+            let applies = quoters.iter().any(|q| {
+                q.rel.id == *rel_id
+                    && q.gap_margin(&mut self.cx, floor, crate::GAP_STUCK_APR).is_some()
+            });
+            if applies {
+                self.gap_sleeve_left = (self.gap_sleeve_left - qty).max(0);
+            }
+        }
+        for q in quoters.iter_mut() {
+            let Some((margin, room)) = q.gap() else { continue };
+            let held = rv.open_ct(&q.rel.id).ceil() as i64;
+            let left = crate::gap_room(held, self.gap_sleeve_left);
+            if left < room {
+                q.set_gap(Some((margin, left)));
+                q.pull_past_room(&mut self.cx, &self.fees, &self.books, self.last_now, &mut self.intents);
+                self.drain_intents(Some(&q.rel));
+            }
         }
     }
 
@@ -1417,8 +1463,25 @@ impl Engine {
             });
             maker.max(taker)
         }).or(a.min_apr);
+        let rooms: Vec<Option<i64>> = match a.gap_floor {
+            Some(_) => quoters.iter().map(|q| q.gap().map(|(_, room)| room)).collect(),
+            None => Vec::new(),
+        };
         let (bar, asof, _) =
             crate::apply_apr(quoters, min_apr, a.asof.as_deref(), self.cfg.risk.as_deref());
+        self.gap_sleeve_left = crate::apply_gap(quoters, a.gap_floor, self.cfg.risk.as_deref());
+        if a.gap_floor.is_some() {
+            self.gap_quoters = quoters.iter().filter(|q| q.gap().is_some()).count();
+        }
+        // A pair whose override came back smaller, or not at all, may rest
+        // more than it now has room for. That is not a book event, so it is
+        // settled here.
+        for (q, was) in quoters.iter_mut().zip(rooms) {
+            if was.is_some_and(|was| q.gap().map_or(0, |(_, room)| room) < was) {
+                q.pull_past_room(&mut self.cx, &self.fees, &self.books, self.last_now, &mut self.intents);
+                self.drain_intents(Some(&q.rel));
+            }
+        }
         // 0.05%/yr: below that the quantized cent price cannot move, so it is
         // not a change anyone could act on.
         if (bar - self.apr_bar).abs() >= 0.05 || asof != self.apr_asof {
@@ -2059,6 +2122,10 @@ impl Engine {
         if let Some(lip) = crate::lip::stats() {
             v["lip"] = lip;
         }
+        if self.cfg.apr.as_ref().is_some_and(|a| a.gap_floor.is_some()) {
+            v["gap_quoters"] = self.gap_quoters.into();
+            v["gap_sleeve_left"] = self.gap_sleeve_left.into();
+        }
         v
     }
 
@@ -2147,6 +2214,12 @@ impl Engine {
         }
         if std::mem::take(&mut self.entry_filled) {
             self.pull_refused_quotes(quoters);
+        }
+        let gap_filled = std::mem::take(&mut self.gap_filled);
+        if let (false, Some(floor)) =
+            (gap_filled.is_empty(), self.cfg.apr.as_ref().and_then(|a| a.gap_floor))
+        {
+            self.gap_after_fill(quoters, gap_filled, floor);
         }
         self.decision.record(t_deq.elapsed().as_nanos() as u64);
         if self.exit_dirty_at.is_some_and(|t| queued == 0 || t.elapsed() >= EXIT_FLUSH_MAX_DELAY) {
@@ -2475,6 +2548,7 @@ impl Engine {
         let (max_ct_per_rel, max_clip, detect_only, cooldown_s) =
             (tt.max_ct_per_rel, tt.max_clip, tt.detect_only, tt.cooldown_s);
         let max_slip = pol.max_slip.clone();
+        let gap_floor = self.cfg.apr.as_ref().and_then(|a| a.gap_floor);
         let today = crate::taketake::today_iso(now);
         for &qi in idxs {
             // `detect` reads this relationship's two legs as two spellings of
@@ -2491,7 +2565,19 @@ impl Engine {
             }
             let open =
                 self.cfg.risk.as_ref().map(|r| r.open_ct(&quoters[qi].rel.id)).unwrap_or(0.0) as i64;
-            let found = crate::taketake::detect(
+            // The same room the maker has, less what this pair's quotes
+            // already rest: either could fill, and the pair's limit is one.
+            let gap = gap_floor.map(|floor| {
+                let held = self.cfg.risk.as_ref().map_or(0, |r| {
+                    r.open_ct(&quoters[qi].rel.id).ceil() as i64
+                });
+                crate::taketake::Gap {
+                    floor,
+                    stuck_apr: crate::GAP_STUCK_APR,
+                    room: crate::gap_room(held, self.gap_sleeve_left) - quoters[qi].resting_ct(),
+                }
+            });
+            let found = crate::taketake::detect_gap(
                 &mut self.cx,
                 &quoters[qi].rel,
                 &self.books,
@@ -2501,6 +2587,7 @@ impl Engine {
                 open,
                 max_clip,
                 &max_slip,
+                gap,
             );
             let c = match found {
                 // A venue offering below its own bid means
@@ -4743,6 +4830,11 @@ mod fill_pull_tests {
     /// `m3` on C, whose topic is not the one A and B share. Each Kalshi bid is
     /// 50 deep, and that hedge is what sizes the three quotes at 50.
     fn resting(budget: u32) -> Rig {
+        resting_with(budget, |_| {})
+    }
+
+    /// [`resting`], with `prep` run on each quoter before anything rests.
+    fn resting_with(budget: u32, prep: impl Fn(&mut Quoter)) -> Rig {
         let rv = risk(budget);
         let mut quoters = vec![
             Quoter::new(rel(A, "KA", "PA")),
@@ -4751,6 +4843,7 @@ mod fill_pull_tests {
         ];
         for q in &mut quoters {
             q.set_risk(Some(rv.clone()));
+            prep(q);
         }
         let by_market: ByMarket = HashMap::from([
             ((Venue::Kalshi, "KA".to_string()), vec![0usize]),
@@ -4830,6 +4923,108 @@ mod fill_pull_tests {
         assert_eq!(rig.rv.open_ct(A), 50.0);
         assert_eq!(rig.cancels(), ["PB"]);
         assert_eq!(rig.rv.reserved_ct(), 50.0, "the other topic's quote stays resting");
+    }
+
+    /// Three pairs six months out, each resting 50 that only the gap override
+    /// prices: the hurdle asks 38c of them and these lock about 27c.
+    fn resting_on_the_gap_override(sleeve_left: i64) -> Rig {
+        resting_on_the_gap_override_with(sleeve_left, |_| 0.5)
+    }
+
+    /// The same, with each pair `years(id)` from its resolve date.
+    fn resting_on_the_gap_override_with(sleeve_left: i64, years: impl Fn(&str) -> f64) -> Rig {
+        let mut rig = resting_with(600, |q| {
+            let mut cx = Cx::default();
+            q.set_apr(&mut cx, 125.0, Some(years(&q.rel.id)));
+            let gap = q.gap_margin(&mut cx, 0.10, crate::GAP_STUCK_APR).unwrap();
+            q.set_gap(Some((gap, crate::GAP_MAX_CT)));
+        });
+        rig.eng.cfg.apr =
+            Some(AprCfg { min_apr: Some(125.0), max_apr: None, gap_floor: Some(0.10), asof: None });
+        rig.eng.gap_sleeve_left = sleeve_left;
+        rig
+    }
+
+    fn gap_rooms(rig: &Rig) -> Vec<Option<i64>> {
+        rig.quoters.iter().map(|q| q.gap().map(|(_, room)| room)).collect()
+    }
+
+    /// The fill takes 50 of a 60-contract sleeve. The other two pairs each
+    /// still rest 50 against the 10 that are left, and both come off on that
+    /// fill, not on the next hurdle refresh.
+    #[test]
+    fn a_fill_that_all_but_empties_the_gap_sleeve_pulls_the_other_pairs_quotes() {
+        let mut rig = resting_on_the_gap_override(60);
+        rig.fill();
+
+        assert_eq!(rig.eng.gap_sleeve_left, 10);
+        assert_eq!(rig.cancels(), ["PB", "PC"]);
+        assert_eq!(gap_rooms(&rig), [Some(10), Some(10), Some(10)]);
+    }
+
+    /// With sleeve to spare, the fill costs only its own pair room: 50 of the
+    /// 100 a pair may hold. Nothing resting is disturbed.
+    #[test]
+    fn a_fill_inside_the_gap_sleeve_shrinks_only_its_own_pairs_room() {
+        let mut rig = resting_on_the_gap_override(400);
+        rig.fill();
+
+        assert_eq!(rig.eng.gap_sleeve_left, 350);
+        assert_eq!(rig.cancels(), [] as [&str; 0]);
+        assert_eq!(gap_rooms(&rig), [Some(50), Some(100), Some(100)]);
+    }
+
+    /// A sleeve with less than a step of it left quotes nothing more: the
+    /// override comes off every pair, and so does what it priced.
+    #[test]
+    fn a_fill_that_empties_the_gap_sleeve_takes_the_override_off_every_pair() {
+        let mut rig = resting_on_the_gap_override(51);
+        rig.fill();
+
+        assert_eq!(rig.cancels(), ["PB", "PC"]);
+        assert_eq!(gap_rooms(&rig), [None, None, None]);
+    }
+
+    /// The hurdle's own quotes are not the override's to pull. C is 55 days
+    /// out, where 125%/yr asks 16c: its 27c quote clears that, and it stays
+    /// when the fill leaves the override 10 contracts of sleeve. B's does not.
+    #[test]
+    fn a_fill_that_shrinks_the_gap_sleeve_leaves_the_hurdles_quotes_resting() {
+        let mut rig = resting_on_the_gap_override_with(60, |id| if id == C { 0.15 } else { 0.5 });
+        rig.fill();
+
+        assert_eq!(rig.cancels(), ["PB"]);
+        assert_eq!(gap_rooms(&rig), [Some(10), Some(10), Some(10)]);
+    }
+
+    /// The sleeve counts every pair the override applies to. A's override is
+    /// not installed when its quote fills (a pair at its own limit is the
+    /// live case), and the fill spends the sleeve all the same.
+    #[test]
+    fn a_fill_on_a_pair_with_no_override_installed_still_spends_the_sleeve() {
+        let mut rig = resting_on_the_gap_override(400);
+        rig.quoters[0].set_gap(None);
+        rig.fill();
+
+        assert_eq!(rig.eng.gap_sleeve_left, 350);
+    }
+
+    /// The hurdle refresh can leave a pair less room than it rests, with no
+    /// fill and no book event to say so: here B comes to hold 260 of a
+    /// 300-contract sleeve. What no longer fits comes off on that refresh.
+    #[test]
+    fn a_refresh_that_shrinks_the_override_pulls_what_no_longer_fits() {
+        let mut rig = resting_on_the_gap_override(300);
+        // Holds from 2026-05-01: the mid-term pairs are six months out.
+        rig.eng.cfg.apr.as_mut().unwrap().asof = Some("2026-05-01".into());
+        rig.eng.apr_tick(&mut rig.quoters);
+        assert_eq!(gap_rooms(&rig)[..2], [Some(100), Some(100)]);
+        assert_eq!(rig.cancels(), [] as [&str; 0], "50 fits a room of 100");
+
+        rig.rv.record_open(B, "cross-venue-equivalent", 260.0);
+        rig.eng.apr_tick(&mut rig.quoters);
+        assert_eq!(gap_rooms(&rig)[..2], [Some(40), None]);
+        assert_eq!(rig.cancels(), ["PA", "PB"]);
     }
 
     /// A superseded order's fill consumes the slot its replacement owns, so the
@@ -4925,7 +5120,7 @@ mod apr_refresh_tests {
     fn engine_with(risk: Arc<crate::risk::RiskView>, quoters: &mut [Quoter]) -> Engine {
         let mut cfg = test_cfg();
         let (bar, asof, _) = crate::apply_apr(quoters, None, Some("2026-07-29"), Some(&risk));
-        cfg.apr = Some(AprCfg { min_apr: None, max_apr: None, asof: Some("2026-07-29".into()) });
+        cfg.apr = Some(AprCfg { min_apr: None, max_apr: None, gap_floor: None, asof: Some("2026-07-29".into()) });
         cfg.apr_installed = (bar, asof);
         cfg.risk = Some(risk);
         test_engine(cfg)
@@ -4936,7 +5131,7 @@ mod apr_refresh_tests {
     #[test]
     fn an_explicit_minimum_floors_the_take_take_bar() {
         use crate::taketake::Bar;
-        let min = |min_apr| AprCfg { min_apr, max_apr: None, asof: None };
+        let min = |min_apr| AprCfg { min_apr, max_apr: None, gap_floor: None, asof: None };
         let fresh = |apr| Bar::Fresh { apr, age_s: 1.0 };
         assert_eq!(bar_in_force(&fresh(40.9), Some(&min(Some(50.0)))), Some(50.0));
         assert_eq!(bar_in_force(&fresh(63.0), Some(&min(Some(50.0)))), Some(63.0));
@@ -4951,7 +5146,7 @@ mod apr_refresh_tests {
     #[test]
     fn an_explicit_maximum_caps_the_take_take_bar_above_the_floor() {
         use crate::taketake::Bar;
-        let cfg = |min_apr, max_apr| AprCfg { min_apr, max_apr, asof: None };
+        let cfg = |min_apr, max_apr| AprCfg { min_apr, max_apr, gap_floor: None, asof: None };
         let fresh = |apr| Bar::Fresh { apr, age_s: 1.0 };
         let both = cfg(Some(50.0), Some(125.0));
         assert_eq!(bar_in_force(&fresh(272.6), Some(&both)), Some(125.0));
@@ -4984,6 +5179,28 @@ mod apr_refresh_tests {
         eng.tt_bar = Some(18.0);
         eng.apr_tick(&mut quoters);
         assert_eq!(eng.apr_bar, 30.0, "a stricter explicit maker minimum survives");
+    }
+
+    /// The hurdle refresh is what sizes the gap override, from what the book
+    /// holds at that moment, and only when `--gap-floor` is given. $980 of
+    /// bankroll is a sleeve of 147 contracts.
+    #[test]
+    fn the_hurdle_refresh_sizes_the_gap_override_when_the_floor_is_set() {
+        let (mut quoters, _) = quoter_and_books();
+        let risk = idle_risk();
+        let mut eng = engine_with(risk.clone(), &mut quoters);
+        eng.cfg.apr.as_mut().unwrap().min_apr = Some(125.0);
+        eng.apr_tick(&mut quoters);
+        assert!(quoters[0].gap().is_none(), "off unless the floor is set");
+        assert!(eng.summary().get("gap_quoters").is_none(), "and the stats line is unchanged");
+
+        eng.cfg.apr.as_mut().unwrap().gap_floor = Some(0.10);
+        risk.record_open("xvus-france-pres-27-test", "cross-venue-equivalent", 30.0);
+        eng.apr_tick(&mut quoters);
+        assert_eq!(quoters[0].gap().map(|(_, room)| room), Some(70));
+        assert_eq!(eng.gap_sleeve_left, 147 - 30);
+        assert_eq!(eng.summary()["gap_quoters"], 1);
+        assert_eq!(eng.summary()["gap_sleeve_left"], 117);
     }
 
     #[test]
@@ -6369,5 +6586,65 @@ mod entry_blackout_tests {
         eng.entry_blackout_tick(&mut quoters, NOW);
         eng.take_take_scan(&mut quoters, &[0], wall_now());
         assert_eq!(eng.n_tt, 1, "inside the window the same crossing must not be taken");
+    }
+
+    /// Take-take reads the gap override off the same flag, and has no room
+    /// once the sleeve, the pair or the pair's own quotes have used it. The
+    /// bar here is one nothing clears, so only the override can take this
+    /// crossing: Kalshi YES offered at 0.30 while PM-US bids 0.50.
+    #[test]
+    fn take_take_takes_a_wide_crossing_under_the_bar_on_the_gap_override() {
+        let (mut quoters, _) = quoter_and_books();
+        let mut cfg = test_cfg();
+        cfg.take_take = Some(TakeTake {
+            max_ct_per_rel: 300, max_clip: 100, detect_only: true, cooldown_s: 0.0,
+            marks_path: "/nonexistent/marks.json".into(),
+        });
+        cfg.hedge_retry = Some(HedgeRetry { interval_s: 5.0, max_slip: "0.01".into(), alarm_after_s: 60.0 });
+        cfg.apr = Some(AprCfg { min_apr: None, max_apr: None, gap_floor: None, asof: None });
+        let mut eng = Engine::new(
+            cfg,
+            HashMap::new(),
+            test_engine(test_cfg()).exec_stats.clone(),
+            &HashMap::new(),
+            &quoters,
+        );
+        eng.tt_bar = Some(1e9);
+        let lvl = |p: &str| Level { price: p.into(), size: "500".into() };
+        eng.books.apply_snapshot(Venue::Kalshi, "K", vec![lvl("0.29")], vec![lvl("0.30")], 1, 1_000_000_000, None);
+        eng.books.apply_snapshot(Venue::PolymarketUs, "P", vec![lvl("0.50")], vec![lvl("0.51")], 1, 1_000_000_000, None);
+        eng.gap_sleeve_left = 40;
+
+        eng.take_take_scan(&mut quoters, &[0], wall_now());
+        assert_eq!(eng.n_tt, 0, "without the flag the bar refuses it");
+
+        eng.cfg.apr.as_mut().unwrap().gap_floor = Some(0.10);
+        eng.gap_sleeve_left = 0;
+        eng.take_take_scan(&mut quoters, &[0], wall_now());
+        assert_eq!(eng.n_tt, 0, "and with no sleeve left the override does too");
+
+        // Nor for a pair that already holds all one pair may.
+        let rv = super::apr_refresh_tests::idle_risk();
+        rv.record_open(&quoters[0].rel.id, "cross-venue-equivalent", crate::GAP_MAX_CT as f64);
+        eng.cfg.risk = Some(rv);
+        eng.gap_sleeve_left = 40;
+        eng.take_take_scan(&mut quoters, &[0], wall_now());
+        assert_eq!(eng.n_tt, 0, "a full pair");
+
+        eng.cfg.risk = None;
+
+        // Nor on top of what the pair's own quotes already rest.
+        let (_, bb) = quoter_and_books();
+        let mut cx = Cx::default();
+        let fees = FeeSchedule::new(&mut cx);
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        quoters[0].on_book(&mut cx, &fees, &bb, wall_now(), &mut oid, &mut intents);
+        assert_eq!(quoters[0].resting_ct(), 83);
+        eng.take_take_scan(&mut quoters, &[0], wall_now());
+        assert_eq!(eng.n_tt, 0, "83 resting against 40 of sleeve");
+
+        quoters[0].cancel_all(&mut cx, wall_now(), &mut intents);
+        eng.take_take_scan(&mut quoters, &[0], wall_now());
+        assert_eq!(eng.n_tt, 1);
     }
 }
