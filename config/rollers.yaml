@@ -6,7 +6,11 @@
 #
 #   {date}    the date the rule turns on, as the venue writes it
 #   {date0}   the first day of a period that ends on {date}
-#   {strike}  a number
+#   {month}   a calendar month, "December 2026" or "December, 2026": {date0} is
+#             its first day and {date} its last
+#   {release} PM-US only: the day the figure is published. It must be the date
+#             in the event's slug, and the pair resolves on it
+#   {strike}  a number: 3.34, -0.1, 100,000
 #   {name}    a title or a company; two venues' names pair when they are the
 #             same letters and digits
 #   {artist}  who a title is by; Kalshi's rule text leaves it out, so it is read
@@ -20,7 +24,24 @@
 # the template here.
 #
 #   key                        what follows `xvus-<stem>-<resolve date>-` in the id
-#   pmus_strike_minus_kalshi   1 where PM-US asks "at least N" and Kalshi "above N-1"
+#   kalshi.rules_secondary     Kalshi's second rule text; a list where Kalshi has carried
+#                              more than one wording under the same primary text
+#   kalshi.other_rules         the text of another product listed under the same series,
+#                              so its markets are passed over and not flagged as reworded.
+#                              One that names the period a PM-US market of the family
+#                              does is flagged: that is the family's market, reworded
+#   pmus.event_prefix          the event's slug up to its date; `{mon}` stands for one
+#                              word of it, as in `uscpi-{mon}-mom-`
+#   pmus.event_date            `mm-yyyy` where the slug ends in a month, not a day
+#   pmus_strike_minus_kalshi   1 where PM-US asks "at least N" and Kalshi "above N-1",
+#                              in units of `strike_unit` (default 1; `"0.01"` for a
+#                              figure published to two decimals)
+#   weekdays_only              the figure is published on weekdays only, so a period
+#                              that stops on a Friday is the one that stops on the
+#                              Sunday after it, and one that starts on a Monday the one
+#                              that starts on the Saturday before, inside one month.
+#                              Entries stop for the last weekday's figure. A month
+#                              that ends on a weekday holiday is not paired
 #   resolves_days_after_date   the day the figure is published, relative to {date}
 #   entries_stop               `midnight`: 00:00 ET on the day Kalshi stops trading;
 #                              `24h`, `1h`: that long before Kalshi stops trading
@@ -660,3 +681,885 @@ families:
       - >-
         RESIDUAL, off-path: both venues say 'the Monday after wide release'; if a release
         date moved, the two could read on different days.
+
+  # ---- AAA monthly fuel prices: the price on the month's last day, and its high and low ----
+  - stem: gasm
+    key: "on-gt{strike}"
+    kalshi:
+      series: KXAAAGASM
+      rules: >-
+        If average regular gas prices for United States are strictly greater than ${strike} on
+        {date} according to AAA, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: "usgas-month-"
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of regular gas is greater
+          than ${strike} for {date}. Outcome sourced from AAA. This market settles based on the US
+          national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each
+          date's price is used as published by AAA at 10:00 AM ET on that date, provided the price
+          has been updated for that date. If the price has not been updated at that time, the first
+          price updated for that date will be used. If the price for the specified date has not been
+          published within 3 calendar days (ET) of that date, this market will settle to No. For
+          full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: midnight
+    why: AAA publishes the month's last figure that morning; Kalshi stops trading at 23:59 ET the day before and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same AAA national average regular price for the last day of the month in the id, same
+        strike, strictly above on both.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is not
+        published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET the day before the figure and PM-US trades on.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: gasm
+    key: "max-gt{strike}"
+    kalshi:
+      series: KXAAAGASMAXM
+      rules: >-
+        If AAA reports that the maximum price of national average regular gas for the US is greater
+        than ${strike} at any time from {date0} through {date}, inclusive, then the market resolves
+        to Yes.
+    pmus:
+      tag: gas
+      event_prefix: "usgas-highm-"
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of regular gas is greater
+          than ${strike} for any date from {date0} to {date}. Outcome sourced from AAA. This market
+          settles based on the US national average gas prices published by AAA at
+          https://gasprices.aaa.com/. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf
+    entries_stop: midnight
+    why: AAA publishes the month's last figure that morning; Kalshi stops trading at 23:59 ET the day before and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same AAA national average regular price, same strike and direction, on any date of the
+        period in the rule text.
+      - >-
+        RESIDUAL, off-path: if AAA publishes no figure PM-US settles on its most recently available
+        release.
+      - >-
+        TIMING: any morning's print can decide a Yes. Kalshi stops trading at 23:59 ET the day
+        before the month's last figure; config/exit-blackouts.roll.yaml stops entries from 00:00 ET
+        that day.
+
+  - stem: gasm
+    key: "min-lt{strike}"
+    kalshi:
+      series: KXAAAGASMINM
+      rules: >-
+        If AAA reports that the price of national average regular gas for the US is lower than
+        ${strike} at any time from {date0} through {date}, inclusive, then the market resolves to
+        Yes.
+    pmus:
+      tag: gas
+      event_prefix: "usgas-lowm-"
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of regular gas is less
+          than ${strike} for any date from {date0} to {date}. Outcome sourced from AAA. This market
+          settles based on the US national average gas prices published by AAA at
+          https://gasprices.aaa.com/. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf
+        # The same text under the link PM-US gave on a past instance.
+        - >-
+          This market will settle to Yes if the US national average price of regular gas is less
+          than ${strike} for any date from {date0} to {date}. Outcome sourced from AAA. This market
+          settles based on the US national average gas prices published by AAA at
+          https://gasprices.aaa.com/. For full rules, see:
+          https://www.polymarketexchange.com/files/products/PMUS%20-%20AAAGASPC%20-%20(2026.08.07).pdf
+    entries_stop: midnight
+    why: AAA publishes the month's last figure that morning; Kalshi stops trading at 23:59 ET the day before and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same AAA national average regular price, same strike and direction, on any date of the
+        period in the rule text.
+      - >-
+        RESIDUAL, off-path: if AAA publishes no figure PM-US settles on its most recently available
+        release.
+      - >-
+        TIMING: any morning's print can decide a Yes. Kalshi stops trading at 23:59 ET the day
+        before the month's last figure; config/exit-blackouts.roll.yaml stops entries from 00:00 ET
+        that day.
+
+  - stem: dslm
+    key: "gt{strike}"
+    kalshi:
+      series: KXDIESELMON
+      # The text says only "the Diesel Price", so the event must name AAA as its source.
+      source: https://gasprices.aaa.com/
+      rules: >-
+        If the Diesel Price on {date} is above ${strike}, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: "usdsl-month-"
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of diesel is greater than
+          ${strike} for {date}. Outcome sourced from AAA. This market settles based on the US
+          national average diesel prices published daily by AAA at https://gasprices.aaa.com/. Each
+          date's price is used as published by AAA at 10:00 AM ET on that date, provided the price
+          has been updated for that date. If the price has not been updated at that time, the first
+          price updated for that date will be used. If the price for the specified date has not been
+          published within 3 calendar days (ET) of that date, this market will settle to No. For
+          full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: midnight
+    why: AAA publishes the month's last figure that morning; Kalshi stops trading at 23:59 ET the day before and PM-US trades on
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same AAA national average diesel price for the last day of the month in the id, same strike,
+        strictly above on both. Kalshi's text says 'the Diesel Price'; its event names AAA as the
+        source.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is not
+        published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: Kalshi stops trading at 23:59 ET the day before the figure and PM-US trades on.
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+
+  # ---- BLS Consumer Price Index: four readings of one release ----
+  - stem: cpim
+    key: "mom-gt{strike}"
+    kalshi:
+      series: KXCPI
+      rules: >-
+        If the Consumer Price Index (CPI) increases by more than {strike}% in {month}, as reported
+        to one decimal place, then the market resolves to Yes.
+      rules_secondary: >-
+        Please note: the Expiration Value is the single-decimal value published at the Source
+        Agency. In the case of a delay in data caused by a federal government shutdown impacting the
+        reliability of the Source Agency, the market's latest Expiration Date will be extended to
+        the sooner of the release of the Underlying or six months after the end of the government
+        shutdown.
+    pmus:
+      tag: cpi
+      event_prefix: "uscpi-{mon}-mom-"
+      rules:
+        - >-
+          This market will settle to Yes if the one-month percent change in the seasonally adjusted
+          Consumer Price Index for All Urban Consumers (CPI MoM) for {month} is above {strike}%.
+          Outcome sourced from BLS. Settlement is based on the Consumer Price Index release
+          published by the Bureau of Labor Statistics (BLS), currently scheduled for release on
+          {release}. Any subsequent revisions to this figure will not be considered for settlement
+          purposes. If the BLS does not publish CPI MoM for {month} on the Consumer Price Index
+          scheduled release date, the first figure officially published by BLS for CPI MoM in
+          {month} will be used for settlement. If no qualifying figure is published within three
+          months of the scheduled release date, this market will resolve based on data from the most
+          recent previous month with available data. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/CPIC.pdf
+    entries_stop: midnight
+    why: BLS publishes the Consumer Price Index at 08:30 ET; Kalshi stops trading minutes before and PM-US trades on
+    confidence: "0.95"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same strike, same direction, same one-decimal BLS value for the month in the rule text on
+        both venues; revisions ignored on both.
+      - >-
+        RESIDUAL: PM-US's text says the seasonally adjusted change; Kalshi's does not say which.
+        BLS's release states the month's change seasonally adjusted, and for November 2026 both
+        venues settled on the same -0.1.
+      - >-
+        RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
+        months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi
+        extends its expiration.
+      - >-
+        TIMING: Kalshi closes trading minutes before the 08:30 ET print and PM-US trades after it.
+        The release day is the date in PM-US's event slug and in the id;
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: cpim
+    key: "coremom-gt{strike}"
+    kalshi:
+      series: KXCPICORE
+      rules: >-
+        If the seasonally adjusted Consumer Price Index for All Urban Consumers: All Items less Food
+        and Energy for {month}, as published by the Bureau of Labor Statistics, increases by above
+        {strike}%, then the market resolves to Yes.
+      rules_secondary: >-
+        Please note that the value of the Underlying is the single-decimal value reported by the
+        BLS. In the case of a delay in data caused by a federal government shutdown impacting the
+        reliability of the Source Agency, the market's latest Expiration Date will be extended to
+        the sooner of the release of the Underlying or six months after the end of the government
+        shutdown.
+    pmus:
+      tag: cpi
+      event_prefix: "uscpicore-{mon}-mom-"
+      rules:
+        - >-
+          This market will settle to Yes if the seasonally adjusted one-month percentage change in
+          the Consumer Price Index for All Urban Consumers excluding food and energy in {month}
+          (Core CPI MoM) is above {strike}%. Outcome sourced from BLS. Settlement is based on the
+          Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently
+          scheduled for release on {release}. Any subsequent revisions to this figure will not be
+          considered for settlement purposes. If the BLS does not publish Core CPI MoM for {month}
+          on the Consumer Price Index scheduled release date, the first figure officially published
+          by BLS for Core CPI MoM in {month} will be used for settlement. If no qualifying figure is
+          published within three months of the scheduled release date, this market will resolve
+          based on data from the most recent previous month with available data. For full rules,
+          see: https://polymarketexchange.com/files/product-terms/CPIC.pdf
+    entries_stop: midnight
+    why: BLS publishes the Consumer Price Index at 08:30 ET; Kalshi stops trading minutes before and PM-US trades on
+    confidence: "0.95"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same strike, same direction, same one-decimal BLS value for the month in the rule text on
+        both venues; revisions ignored on both.
+      - >-
+        RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
+        months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi
+        extends its expiration.
+      - >-
+        TIMING: Kalshi closes trading minutes before the 08:30 ET print and PM-US trades after it.
+        The release day is the date in PM-US's event slug and in the id;
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: cpim
+    key: "yoy-gt{strike}"
+    kalshi:
+      series: KXCPIYOY
+      rules: >-
+        If the Consumer Price Index (CPI) increases by more than {strike}% in the twelve months
+        ending {month} (as represented by the one-decimal place value reported by the Bureau of
+        Labor Statistics), then the market resolves to Yes.
+      rules_secondary: >-
+        In the case of a delay in data caused by a federal government shutdown impacting the
+        reliability of the Source Agency, the market's latest Expiration Date will be extended to
+        the sooner of the release of the Underlying or six months after the end of the government
+        shutdown
+    pmus:
+      tag: cpi
+      event_prefix: "uscpi-{mon}-yoy-"
+      rules:
+        - >-
+          This market will settle to Yes if U.S. inflation, before seasonal adjustment, over the
+          12-month period ending in {month} (CPI YoY) is above {strike}%. Outcome sourced from BLS.
+          Settlement is based on the Consumer Price Index release published by the Bureau of Labor
+          Statistics (BLS), currently scheduled for release on {release}. Any subsequent revisions
+          to this figure will not be considered for settlement purposes. If the BLS does not publish
+          CPI YoY for {month} on the Consumer Price Index scheduled release date, the first figure
+          officially published by BLS for CPI YoY in {month} will be used for settlement. If no
+          qualifying figure is published within three months of the scheduled release date, this
+          market will resolve based on data from the most recent previous month with available data.
+          For full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf
+    entries_stop: midnight
+    why: BLS publishes the Consumer Price Index at 08:30 ET; Kalshi stops trading minutes before and PM-US trades on
+    confidence: "0.95"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same strike, same direction, same one-decimal BLS value for the month in the rule text on
+        both venues; revisions ignored on both.
+      - >-
+        RESIDUAL: PM-US's text says before seasonal adjustment; Kalshi's does not say which. BLS's
+        release states the twelve-month change before seasonal adjustment.
+      - >-
+        RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
+        months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi
+        extends its expiration.
+      - >-
+        TIMING: Kalshi closes trading minutes before the 08:30 ET print and PM-US trades after it.
+        The release day is the date in PM-US's event slug and in the id;
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: cpim
+    key: "coreyoy-gt{strike}"
+    kalshi:
+      series: KXCPICOREYOY
+      rules: >-
+        If the Consumer Price Index (CPI) for All Urban Consumers: All Items less Food and Energy
+        increases by more than {strike}% in the twelve months ending {month} (as represented by the
+        one-decimal place value reported by the Bureau of Labor Statistics), then the market
+        resolves to Yes.
+      rules_secondary: >-
+        In the case of a delay in data caused by a federal government shutdown impacting the
+        reliability of the Source Agency, the market's latest Expiration Date will be extended to
+        the sooner of the release of the Underlying or six months after the end of the government
+        shutdown.
+    pmus:
+      tag: cpi
+      event_prefix: "uscpicore-{mon}-yoy-"
+      rules:
+        - >-
+          This market will settle to Yes if the percentage change in the Consumer Price Index for
+          All Urban Consumers excluding food and energy, before seasonal adjustment, over the
+          12-month period ending in {month} (Core CPI YoY) is above {strike}%. Outcome sourced from
+          BLS. Settlement is based on the Consumer Price Index release published by the Bureau of
+          Labor Statistics (BLS), currently scheduled for release on {release}. Any subsequent
+          revisions to this figure will not be considered for settlement purposes. If the BLS does
+          not publish Core CPI YoY for {month} on the Consumer Price Index scheduled release date,
+          the first figure officially published by BLS for Core CPI YoY in {month} will be used for
+          settlement. If no qualifying figure is published within three months of the scheduled
+          release date, this market will resolve based on data from the most recent previous month
+          with available data. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/CPIC.pdf
+    entries_stop: midnight
+    why: BLS publishes the Consumer Price Index at 08:30 ET; Kalshi stops trading minutes before and PM-US trades on
+    confidence: "0.95"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same strike, same direction, same one-decimal BLS value for the month in the rule text on
+        both venues; revisions ignored on both.
+      - >-
+        RESIDUAL: PM-US's text says before seasonal adjustment; Kalshi's does not say which. BLS's
+        release states the twelve-month change before seasonal adjustment.
+      - >-
+        RESIDUAL, off-path while the government is funded: if BLS publishes nothing within three
+        months of the scheduled release, PM-US resolves on the most recent previous month; Kalshi
+        extends its expiration.
+      - >-
+        TIMING: Kalshi closes trading minutes before the 08:30 ET print and PM-US trades after it.
+        The release day is the date in PM-US's event slug and in the id;
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+
+  # ---- BLS Employment Situation: payrolls and the unemployment rate ----
+  - stem: nfpm
+    key: "gt{strike}"
+    kalshi:
+      series: KXPAYROLLS
+      rules: >-
+        If the increase in total non-farm payroll employment is above {strike} as reported by the
+        Bureau of Labor Statistics Monthly Employment Situation Report for the month of {month},
+        then the market resolves to Yes.
+      # Kalshi has carried each of these under the same primary text.
+      rules_secondary:
+        - ""
+        - >-
+          The market closes at 8:29 AM ET on the expected date of the data release.
+    pmus:
+      tag: jobs
+      event_prefix: "usnfp-sa-{mon}-"
+      rules:
+        - >-
+          This market will settle to Yes if the change in total U.S. nonfarm payroll employment
+          reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for
+          {month} is above {strike}. Outcome sourced from BLS. Settlement is based on the Employment
+          Situation Report release published by the Bureau of Labor Statistics (BLS), currently
+          scheduled for release on {release}. Any subsequent revisions to this figure will not be
+          considered for settlement purposes. If no qualifying change in U.S. nonfarm payroll
+          employment figure for the specified month is released within three months of the
+          Employment Situation Report scheduled release date, this market will resolve based on data
+          from the most recent previous month with available data. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/NFPC.pdf
+        # The same text under the link PM-US gave on a past instance.
+        - >-
+          This market will settle to Yes if the change in total U.S. nonfarm payroll employment
+          reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for
+          {month} is above {strike}. Outcome sourced from BLS. Settlement is based on the Employment
+          Situation Report release published by the Bureau of Labor Statistics (BLS), currently
+          scheduled for release on {release}. Any subsequent revisions to this figure will not be
+          considered for settlement purposes. If no qualifying change in U.S. nonfarm payroll
+          employment figure for the specified month is released within three months of the
+          Employment Situation Report scheduled release date, this market will resolve based on data
+          from the most recent previous month with available data. For full rules, see:
+          https://www.polymarketexchange.com/files/products/PMUS%20-%20NFPC%20-%20(2026.04.03).pdf
+    entries_stop: midnight
+    why: BLS publishes the Employment Situation at 08:30 ET; Kalshi stops trading at 08:29 and PM-US trades on
+    confidence: "0.95"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same series and strike: BLS Employment Situation for the month in the rule text, strictly
+        above on both; later revisions ignored.
+      - >-
+        RESIDUAL, off-path while the government is funded: if BLS publishes nothing, both venues
+        fall back to the last available month, Kalshi at its expiration and PM-US three months after
+        the scheduled release.
+      - >-
+        TIMING: Kalshi closes at 08:29 ET on the release day and PM-US trades after the 08:30 print.
+        The release day is the date in PM-US's event slug and in the id;
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  - stem: u3m
+    key: "gt{strike}"
+    kalshi:
+      series: KXU3
+      rules: >-
+        If the seasonally adjusted unemployment rate (U-3) reported by the Bureau of Labor
+        Statistics in the Employment Situation Report is above {strike}% in {month}, then the market
+        resolves to Yes.
+      # Kalshi has carried each of these under the same primary text.
+      rules_secondary:
+        - >-
+          Use the "Unemployment rate" row in Summary Table A ("Household data, seasonally adjusted")
+          for the reference month. Use the percentage as published to one decimal place in the first
+          official, non-preliminary release.
+        - ""
+    pmus:
+      tag: jobs
+      event_prefix: "usunemp-sa-{mon}-"
+      rules:
+        - >-
+          This market will settle to Yes if the U.S. seasonally adjusted unemployment rate (U-3)
+          reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for
+          {month} is above {strike}%. Outcome sourced from BLS. Settlement is based on the
+          Employment Situation Report release published by the Bureau of Labor Statistics (BLS),
+          currently scheduled for release on {release}. Any subsequent revisions to this figure will
+          not be considered for settlement purposes. If no qualifying U.S. seasonally adjusted
+          unemployment rate (U-3) figure for the specified month is released within three months of
+          the Employment Situation Report scheduled release date, this market will resolve based on
+          data from the most recent previous month with available data. For full rules, see:
+          https://www.polymarketexchange.com/files/products/PMUS%20-%20URC%20-%20(2026.04.03).pdf
+        # The same text under the link PM-US gave on a past instance.
+        - >-
+          This market will settle to Yes if the U.S. seasonally adjusted unemployment rate (U-3)
+          reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for
+          {month} is above {strike}%. Outcome sourced from BLS. Settlement is based on the
+          Employment Situation Report release published by the Bureau of Labor Statistics (BLS),
+          currently scheduled for release on {release}. Any subsequent revisions to this figure will
+          not be considered for settlement purposes. If no qualifying U.S. seasonally adjusted
+          unemployment rate (U-3) figure for the specified month is released within three months of
+          the Employment Situation Report scheduled release date, this market will resolve based on
+          data from the most recent previous month with available data. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/URC.pdf
+    entries_stop: midnight
+    why: BLS publishes the Employment Situation at 08:30 ET; Kalshi stops trading at 08:29 and PM-US trades on
+    confidence: "0.95"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same series and strike: BLS Employment Situation for the month in the rule text, strictly
+        above on both; later revisions ignored.
+      - >-
+        RESIDUAL, off-path while the government is funded: if BLS publishes nothing, both venues
+        fall back to the last available month, Kalshi at its expiration and PM-US three months after
+        the scheduled release.
+      - >-
+        TIMING: Kalshi closes at 08:29 ET on the release day and PM-US trades after the 08:30 print.
+        The release day is the date in PM-US's event slug and in the id;
+        config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+
+  # ---- Treasury par yield curve: the month's high and low for four tenors ----
+  - stem: ustm
+    key: "2y-hi-gte{strike}"
+    kalshi:
+      series: KX2YRDIRHM
+      rules: >-
+        If the daily published par yield for the 2-year U.S. Treasury is above {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 2-year generic
+        constant-maturity tenor as published by the U.S. Department of the Treasury for each
+        business day in this period; intraday values are not considered. Revisions to the Underlying
+        made after Expiration will not be accounted for in determining the Expiration Value.
+        Expiration If the threshold is met, the market may expire early in accordance with Rule 7.2.
+        Otherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of
+        the period. If an Expiration Value cannot be determined, the Contract is subject to Rule 7.1
+        of the Rulebook.
+    pmus:
+      tag: treasuries
+      event_prefix: "2yr-hi-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 2-year Treasury par yield curve rate is
+          greater than or equal to {strike}% for any date in {month}. Outcome sourced from the
+          United States Department of the Treasury. This market settles based on the Treasury Par
+          Yield Curve Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: 1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "2y-lo-lte{strike}"
+    kalshi:
+      series: KX2YRDIRLM
+      rules: >-
+        If the daily published par yield for the 2-year U.S. Treasury is below {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 2-year generic
+        constant-maturity tenor as published by the U.S. Department of the Treasury for each
+        business day in this period; intraday values are not considered. Revisions to the Underlying
+        made after Expiration will not be accounted for in determining the Expiration Value.
+        Expiration If the threshold is met, the market may expire early in accordance with Rule 7.2.
+        Otherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of
+        the period. If an Expiration Value cannot be determined, the Contract is subject to Rule 7.1
+        of the Rulebook.
+    pmus:
+      tag: treasuries
+      event_prefix: "2yr-lw-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 2-year Treasury par yield curve rate is less
+          than or equal to {strike}% for any date in {month}. Outcome sourced from the United States
+          Department of the Treasury. This market settles based on the Treasury Par Yield Curve
+          Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: -1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "5y-hi-gte{strike}"
+    kalshi:
+      series: KX5YRDIRHM
+      rules: >-
+        If the daily published par yield for the 5-year U.S. Treasury is above {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 5-year generic
+        constant-maturity tenor as published by the U.S. Department of the Treasury for each
+        business day in this period; intraday values are not considered. Revisions to the Underlying
+        made after Expiration will not be accounted for in determining the Expiration Value.
+        Expiration If the threshold is met, the market may expire early in accordance with Rule 7.2.
+        Otherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of
+        the period. If an Expiration Value cannot be determined, the Contract is subject to Rule 7.1
+        of the Rulebook.
+    pmus:
+      tag: treasuries
+      event_prefix: "5yr-hi-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 5-year Treasury par yield curve rate is
+          greater than or equal to {strike}% for any date in {month}. Outcome sourced from the
+          United States Department of the Treasury. This market settles based on the Treasury Par
+          Yield Curve Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: 1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "5y-lo-lte{strike}"
+    kalshi:
+      series: KX5YRDIRLM
+      rules: >-
+        If the daily published par yield for the 5-year U.S. Treasury is below {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 5-year generic
+        constant-maturity tenor as published by the U.S. Department of the Treasury for each
+        business day in this period; intraday values are not considered. Revisions to the Underlying
+        made after Expiration will not be accounted for in determining the Expiration Value.
+        Expiration If the threshold is met, the market may expire early in accordance with Rule 7.2.
+        Otherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of
+        the period. If an Expiration Value cannot be determined, the Contract is subject to Rule 7.1
+        of the Rulebook.
+    pmus:
+      tag: treasuries
+      event_prefix: "5yr-lw-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 5-year Treasury par yield curve rate is less
+          than or equal to {strike}% for any date in {month}. Outcome sourced from the United States
+          Department of the Treasury. This market settles based on the Treasury Par Yield Curve
+          Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: -1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "10y-hi-gte{strike}"
+    kalshi:
+      series: KX10YRDIRHM
+      rules: >-
+        If the daily published par yield for the 10-year U.S. Treasury is above {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 10-year tenor as published
+        by the U.S. Department of the Treasury for each business day in this period; intraday values
+        are not considered. Revisions to the Underlying made after Expiration will not be accounted
+        for in determining the Expiration Value. Expiration If the threshold is met, the market may
+        expire early in accordance with Rule 7.2. Otherwise, the market will expire at 10:00 AM ET
+        on the calendar day after the final day of the period. If an Expiration Value cannot be
+        determined, the Contract is subject to Rule 7.1 of the Rulebook.
+      # The same series also lists the quarter's range; it is another product.
+      other_rules:
+        - >-
+          If the daily published par yield for the 10Y U.S. Treasury is above {strike}% on any
+          business day between {date0} and {date}, then the market resolves to Yes.
+    pmus:
+      tag: treasuries
+      event_prefix: "10yr-hi-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 10-year Treasury par yield curve rate is
+          greater than or equal to {strike}% for any date in {month}. Outcome sourced from the
+          United States Department of the Treasury. This market settles based on the Treasury Par
+          Yield Curve Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: 1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "10y-lo-lte{strike}"
+    kalshi:
+      series: KX10YRDIRLM
+      rules: >-
+        If the daily published par yield for the 10-year U.S. Treasury is below {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 10-year tenor as published
+        by the U.S. Department of the Treasury for each business day in this period; intraday values
+        are not considered. Revisions to the Underlying made after Expiration will not be accounted
+        for in determining the Expiration Value. Expiration If the threshold is met, the market may
+        expire early in accordance with Rule 7.2. Otherwise, the market will expire at 10:00 AM ET
+        on the calendar day after the final day of the period. If an Expiration Value cannot be
+        determined, the Contract is subject to Rule 7.1 of the Rulebook.
+    pmus:
+      tag: treasuries
+      event_prefix: "10yr-lw-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 10-year Treasury par yield curve rate is less
+          than or equal to {strike}% for any date in {month}. Outcome sourced from the United States
+          Department of the Treasury. This market settles based on the Treasury Par Yield Curve
+          Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: -1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "30y-hi-gte{strike}"
+    kalshi:
+      series: KX30YRDIRHM
+      rules: >-
+        If the daily published par yield for the 30-year U.S. Treasury is above {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 30-year tenor as published
+        by the U.S. Department of the Treasury for each business day in this period; intraday values
+        are not considered. Revisions to the Underlying made after Expiration will not be accounted
+        for in determining the Expiration Value. Expiration If the threshold is met, the market may
+        expire early in accordance with Rule 7.2. Otherwise, the market will expire at 10:00 AM ET
+        on the calendar day after the final day of the period. If an Expiration Value cannot be
+        determined, the Contract is subject to Rule 7.1 of the Rulebook.
+      # The same series also lists the quarter's range; it is another product.
+      other_rules:
+        - >-
+          If the daily published par yield for the 30Y U.S. Treasury is above {strike}% on any
+          business day between {date0} and {date}, then the market resolves to Yes.
+    pmus:
+      tag: treasuries
+      event_prefix: "30yr-hi-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 30-year Treasury par yield curve rate is
+          greater than or equal to {strike}% for any date in {month}. Outcome sourced from the
+          United States Department of the Treasury. This market settles based on the Treasury Par
+          Yield Curve Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: 1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.
+
+  - stem: ustm
+    key: "30y-lo-lte{strike}"
+    kalshi:
+      series: KX30YRDIRLM
+      rules: >-
+        If the daily published par yield for the 30-year U.S. Treasury is below {strike}% on any
+        business day between {date0} and {date}, then the market resolves to Yes.
+      rules_secondary: >-
+        How this is resolved This market covers the period between {date0} and {date}. Resolution is
+        based solely on the Daily Treasury Par Yield Curve Rate for the 30-year tenor as published
+        by the U.S. Department of the Treasury for each business day in this period; intraday values
+        are not considered. Revisions to the Underlying made after Expiration will not be accounted
+        for in determining the Expiration Value. Expiration If the threshold is met, the market may
+        expire early in accordance with Rule 7.2. Otherwise, the market will expire at 10:00 AM ET
+        on the calendar day after the final day of the period. If an Expiration Value cannot be
+        determined, the Contract is subject to Rule 7.1 of the Rulebook.
+    pmus:
+      tag: treasuries
+      event_prefix: "30yr-lw-mth-"
+      event_date: mm-yyyy
+      rules:
+        - >-
+          This market will settle to Yes if the daily 30-year Treasury par yield curve rate is less
+          than or equal to {strike}% for any date in {month}. Outcome sourced from the United States
+          Department of the Treasury. This market settles based on the Treasury Par Yield Curve
+          Rates published daily by the U.S. Department of the Treasury at:
+          https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve
+    pmus_strike_minus_kalshi: -1
+    strike_unit: "0.01"
+    weekdays_only: true
+    entries_stop: midnight
+    why: the month's last par yield curve comes out about 18:00 ET; Kalshi stops trading at 15:30 ET that day and PM-US does not
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same Treasury par yield curve rate, published to two decimals, any business day of the
+        calendar month in the rule text. PM-US's 'at or below x' is Kalshi's 'below x+0.01', and 'at
+        or above x' is 'above x-0.01'.
+      - >-
+        TIMING: any evening's print can decide a Yes. Kalshi stops trading at 15:30 ET on the
+        month's last business day; config/exit-blackouts.roll.yaml stops entries from 00:00 ET that
+        day.
+      - >-
+        Kalshi names the month's first calendar day and its last business day, PM-US the calendar
+        month. Treasury publishes no rate on a weekend, so they are one period; arb-roll pairs them
+        only when nothing but weekend days lies between the two ends.

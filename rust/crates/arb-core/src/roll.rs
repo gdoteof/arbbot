@@ -18,7 +18,7 @@
 /// The stems `arb-roll` may write. A family in `config/rollers.yaml` whose
 /// stem is missing here has no resolve date, and `arb-roll` refuses it.
 pub const STEMS: &[&str] =
-    &["bbw", "bestaiwk", "dsld", "dslw", "gasd", "gasw", "hormuz", "nflx", "njgasw", "rt"];
+    &["bbw", "bestaiwk", "cpim", "dsld", "dslm", "dslw", "gasd", "gasm", "gasw", "hormuz", "nflx", "nfpm", "njgasw", "rt", "u3m", "ustm"];
 
 const MONTHS: [&str; 12] =
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -96,6 +96,10 @@ mod tests {
         assert_eq!(instance("xvus-rt-avedoo-26dec21-ge40"), None);
         assert_eq!(instance("xvus-hormuz-wk-26dec28"), None);
         assert_eq!(instance("xvus-fedmtg-27jun-nochng"), None);
+        // A monthly instance is not the hand-made pair of the same month.
+        assert_eq!(instance("xvus-cpim-27jan13-mom-gtn0p10"), Some(("cpim", parse_iso("2027-01-13").unwrap())));
+        assert_eq!(instance("xvus-cpi-26dec-mom-gtn0p1"), None);
+        assert_eq!(instance("xvus-ust-26dec-10y-hi-gte5p15"), None);
     }
 
     #[test]

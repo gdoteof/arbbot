@@ -152,6 +152,35 @@ pub fn parse_date(s: &str) -> Option<i64> {
     iso_day(&format!("{year}-{m:02}-{:0>2}", day))
 }
 
+/// The first and last epoch day of a calendar month.
+fn month_span(year: &str, month: usize) -> Option<(i64, i64)> {
+    if year.len() != 4 || !year.bytes().all(|b| b.is_ascii_digit()) || !(1..=12).contains(&month) {
+        return None;
+    }
+    let first = iso_day(&format!("{year}-{month:02}-01"))?;
+    // No month is longer than 31 days, so day 32 falls in the next one.
+    let next = iso_from_day(first + 31);
+    Some((first, iso_day(&format!("{}-01", &next[..7]))? - 1))
+}
+
+/// `December 2026` or `December, 2026`: the month's first and last epoch day.
+pub fn parse_month(s: &str) -> Option<(i64, i64)> {
+    let (month, year) = s.split_once(' ')?;
+    let month = month.strip_suffix(',').unwrap_or(month).to_ascii_lowercase();
+    let m = MONTHS.iter().position(|full| month.len() >= 3 && full.starts_with(&month))? + 1;
+    month_span(year, m)
+}
+
+/// `12-2026`, as PM-US ends the slug of an event that runs a whole month:
+/// that month's last epoch day.
+pub fn month_tail(s: &str) -> Option<i64> {
+    let (month, year) = s.split_once('-')?;
+    if month.len() != 2 || !month.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    month_span(year, month.parse().ok()?).map(|(_, last)| last)
+}
+
 /// `2026-12-21` as an epoch day, refusing a date the calendar does not have.
 pub fn iso_day(iso: &str) -> Option<i64> {
     if iso.len() != 10 || !iso.is_ascii() {
@@ -161,20 +190,41 @@ pub fn iso_day(iso: &str) -> Option<i64> {
     (iso_from_day(day) == iso).then_some(day)
 }
 
+/// `100,000` as `100000`. A comma that does not set off a group of three
+/// digits is not part of a number.
+fn ungrouped(whole: &str) -> Option<String> {
+    let mut groups = whole.split(',');
+    let first = groups.next()?;
+    let rest: Vec<&str> = groups.collect();
+    (rest.is_empty() || ((1..=3).contains(&first.len()) && rest.iter().all(|g| g.len() == 3)))
+        .then(|| std::iter::once(first).chain(rest).collect())
+}
+
 /// A strike in ten-thousandths: `3.3400` and `3.34` are both 33400, `14` is
-/// 140000. Whole numbers, so two venues' strikes compare exactly.
+/// 140000, `-0.1` is -1000 and `100,000` is 1000000000. Whole numbers, so two
+/// venues' strikes compare exactly.
 pub fn parse_strike(s: &str) -> Option<i64> {
+    let (negative, s) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s),
+    };
     let (whole, frac) = s.split_once('.').unwrap_or((s, ""));
+    let whole = ungrouped(whole)?;
     if whole.is_empty() || whole.len() > 9 || frac.len() > 4 || !whole.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit()) {
         return None;
     }
     let frac = format!("{frac:0<4}");
-    Some(whole.parse::<i64>().ok()? * 10_000 + frac.parse::<i64>().ok()?)
+    let value = whole.parse::<i64>().ok()? * 10_000 + frac.parse::<i64>().ok()?;
+    Some(if negative { -value } else { value })
 }
 
-/// A strike as an id writes it: `3p34`, `5p04`, `14`. At least two decimals
-/// when there are any, so `3.3` and `3.30` cannot become two ids.
+/// A strike as an id writes it: `3p34`, `5p04`, `14`, and `n0p10` for -0.1.
+/// At least two decimals when there are any, so `3.3` and `3.30` cannot
+/// become two ids.
 pub fn strike_key(strike: i64) -> String {
+    if strike < 0 {
+        return format!("n{}", strike_key(-strike));
+    }
     let (whole, frac) = (strike / 10_000, strike % 10_000);
     if frac == 0 {
         return whole.to_string();
@@ -290,7 +340,11 @@ mod tests {
         assert_eq!(parse_strike("3.3400"), Some(33_400));
         assert_eq!(parse_strike("3.34"), Some(33_400));
         assert_eq!(parse_strike("14"), Some(140_000));
-        for bad in ["", "3.34000", "3,34", "-1", ".5", "1e3", "3.3 "] {
+        assert_eq!(parse_strike("-0.1"), Some(-1_000));
+        assert_eq!(parse_strike("100,000"), Some(1_000_000_000));
+        assert_eq!(parse_strike("-25,000"), Some(-250_000_000));
+        assert_eq!(parse_strike("1,250,000.5"), Some(12_500_005_000));
+        for bad in ["", "3.34000", "3,34", "-", "--1", ".5", "1e3", "3.3 ", "1,00", "1000,000", ",100", "100,", "1,0000"] {
             assert_eq!(parse_strike(bad), None, "{bad:?}");
         }
         assert_eq!(strike_key(33_400), "3p34");
@@ -298,6 +352,24 @@ mod tests {
         assert_eq!(strike_key(33_000), "3p30");
         assert_eq!(strike_key(33_450), "3p345");
         assert_eq!(strike_key(140_000), "14");
+        assert_eq!(strike_key(-1_000), "n0p10");
+        assert_eq!(strike_key(-250_000_000), "n25000");
+        assert_eq!(strike_key(0), "0");
+
+        let dec = (parse_iso("2026-12-01").unwrap(), day + 10);
+        assert_eq!(parse_month("December 2026"), Some(dec));
+        assert_eq!(parse_month("December, 2026"), Some(dec));
+        assert_eq!(parse_month("Dec 2026"), Some(dec));
+        assert_eq!(parse_month("February 2028").map(|(a, b)| b - a), Some(28), "a leap year");
+        assert_eq!(parse_month("February 2027").map(|(a, b)| b - a), Some(27));
+        for bad in ["December", "December 26", "Decembre 2026", "De 2026", "12 2026", "December  2026", "December 2026 "] {
+            assert_eq!(parse_month(bad), None, "{bad:?}");
+        }
+        assert_eq!(month_tail("12-2026"), Some(day + 10));
+        assert_eq!(month_tail("02-2027"), parse_iso("2027-02-28"));
+        for bad in ["13-2026", "00-2026", "2-2027", "12-26", "2026-12", "12/2026"] {
+            assert_eq!(month_tail(bad), None, "{bad:?}");
+        }
 
         assert_eq!(slug("The Murder of JonBen\u{e9}t Ramsey: Limited Series"), "themurderofjonbenetramseylimitedseries");
         assert_eq!(slug("Dr. Seuss' The Grinch"), "drseussthegrinch");
