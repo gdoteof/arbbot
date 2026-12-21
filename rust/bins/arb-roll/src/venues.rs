@@ -4,7 +4,7 @@
 //! can be saved, replayed, and cut into a test fixture; [`listing`] turns them
 //! into the markets the planner reads.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use arb_venue::{HttpTransport, KalshiSigner, Transport};
@@ -20,6 +20,8 @@ const PAGE: usize = 200;
 /// A list still going after this many pages is an error: a truncated listing
 /// reads exactly like a complete one.
 const MAX_PAGES: usize = 25;
+/// Tickers per Kalshi `/markets` request, under its default page of 100.
+const STATUS_BATCH: usize = 50;
 
 /// Raw `/events` pages: Kalshi's by series, PM-US's by tag.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -112,14 +114,18 @@ fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }
 
-/// One GET, retried while the venue answers 429.
-fn get(t: &HttpTransport, path: &str, query: &str, headers: &dyn Fn() -> Vec<(&'static str, String)>) -> Result<Value, String> {
+/// One GET, retried while the venue answers 429. `None` for a 404.
+fn get_opt(t: &HttpTransport, path: &str, query: &str, headers: &dyn Fn() -> Vec<(&'static str, String)>) -> Result<Option<Value>, String> {
     let mut last = String::new();
     for attempt in 0..4 {
         std::thread::sleep(Duration::from_millis(if attempt == 0 { 300 } else { 5_000 }));
-        let r = t.send("GET", path, Some(query), &headers(), None).map_err(|e| format!("GET {path}: {e}"))?;
+        let q = Some(query).filter(|q| !q.is_empty());
+        let r = t.send("GET", path, q, &headers(), None).map_err(|e| format!("GET {path}: {e}"))?;
         if r.status == 200 {
-            return serde_json::from_str(&r.body).map_err(|e| format!("GET {path}?{query}: unparseable body: {e}"));
+            return serde_json::from_str(&r.body).map(Some).map_err(|e| format!("GET {path}?{query}: unparseable body: {e}"));
+        }
+        if r.status == 404 {
+            return Ok(None);
         }
         last = format!("GET {path}?{query}: HTTP {} {}", r.status, r.body.chars().take(160).collect::<String>());
         if r.status != 429 {
@@ -127,6 +133,10 @@ fn get(t: &HttpTransport, path: &str, query: &str, headers: &dyn Fn() -> Vec<(&'
         }
     }
     Err(last)
+}
+
+fn get(t: &HttpTransport, path: &str, query: &str, headers: &dyn Fn() -> Vec<(&'static str, String)>) -> Result<Value, String> {
+    get_opt(t, path, query, headers)?.ok_or_else(|| format!("GET {path}?{query}: HTTP 404"))
 }
 
 pub struct Fetcher {
@@ -190,5 +200,42 @@ impl Fetcher {
             pages.push(page);
         }
         Err(format!("{tag}: still full pages after {MAX_PAGES}"))
+    }
+
+    /// Kalshi's `status` for each of `tickers`, and [`UNLISTED`] for one it
+    /// answers 404 for. Any other failure is an error: a ticker that was not
+    /// answered for must not read as gone.
+    ///
+    /// [`UNLISTED`]: crate::purge::UNLISTED
+    pub fn kalshi_statuses(&self, tickers: &[&str]) -> Result<HashMap<String, String>, String> {
+        let sign = |path: &str| self.signer.headers(&now_ms().to_string(), "GET", path);
+        let status = |m: &Value| m["status"].as_str().map(str::to_string);
+        let path = "/trade-api/v2/markets";
+        let mut out = HashMap::new();
+        for batch in tickers.chunks(STATUS_BATCH) {
+            let page = get(&self.kalshi, path, &format!("tickers={}", batch.join(",")), &|| sign(path))?;
+            for m in page["markets"].as_array().ok_or("Kalshi /markets answered without a `markets` list")? {
+                if let (Some(t), Some(s)) = (m["ticker"].as_str(), status(m)) {
+                    out.insert(t.to_string(), s);
+                }
+            }
+        }
+        // The list leaves out what Kalshi has taken down; asked for by name,
+        // such a ticker answers 404.
+        for t in tickers.iter().filter(|t| !out.contains_key(**t)).collect::<Vec<_>>() {
+            let path = format!("/trade-api/v2/markets/{t}");
+            let s = match get_opt(&self.kalshi, &path, "", &|| sign(&path))? {
+                None => crate::purge::UNLISTED.to_string(),
+                Some(m) => status(&m["market"]).ok_or_else(|| format!("{t}: Kalshi named no status"))?,
+            };
+            out.insert(t.to_string(), s);
+        }
+        Ok(out)
+    }
+
+    /// Whether PM-US has resolved `slug`. A slug it answers 404 for has not.
+    pub fn pmus_resolved(&self, slug: &str) -> Result<bool, String> {
+        let m = get_opt(&self.pmus, &format!("/v1/market/slug/{slug}"), "", &Vec::new)?;
+        Ok(m.is_some_and(|m| m["market"]["status"] == "MARKET_STATUS_RESOLVED"))
     }
 }

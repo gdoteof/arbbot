@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Add the new instances of the recurring market families and put them live.
 #
-#   scripts/roll.sh          add, restart, verify
-#   scripts/roll.sh --dry    print what would be added; change nothing
+#   scripts/roll.sh                  add, restart, verify
+#   scripts/roll.sh --dry            print what would be added; change nothing
+#   scripts/roll.sh --keep-settled   add, and move no settled pair out
 #
 # `arb-roll --write` appends the new pairs to config/registry.yaml (and their
-# entry cutoffs to config/exit-blackouts.roll.yaml first). The recorder and the
+# entry cutoffs to config/exit-blackouts.roll.yaml first), and in the same
+# write moves the pairs that have settled on both venues and hold no open lot
+# to config/registry-settled.yaml. The recorder and the
 # trader read the registry once, when they start, so a new pair goes live by
 # restarting both: recorder first, the trader only after the recorder has its
 # books back, because a trader that starts against an empty feed reads every
@@ -22,7 +25,9 @@
 # arb-roll rolls (a trader built before a family was added cannot date that
 # family's pairs and would quote them with no hurdle). If it does not, the
 # registry is put back, provided it is still byte for byte the file this run
-# wrote, and the trader restarted on it. Any failure writes data/roll/failed.
+# wrote, and the trader restarted on it. The settled pairs that run moved out
+# come back with it and leave again at the next roll; the archive already
+# holds them and is not given them twice. Any failure writes data/roll/failed.
 # While that file exists this script does nothing and exits 1: a roll that
 # failed once is not retried until a person has read why and removed the file.
 #
@@ -45,7 +50,9 @@ DASH=arbbot-dash-rs.service
 if [[ ${1:-} == --dry ]]; then
   exec "$BIN"
 fi
-[[ $# -eq 0 ]] || { echo "usage: roll.sh [--dry]" >&2; exit 1; }
+KEEP=()
+[[ ${1:-} == --keep-settled ]] && { KEEP=(--keep-settled); shift; }
+[[ $# -eq 0 ]] || { echo "usage: roll.sh [--dry | --keep-settled]" >&2; exit 1; }
 
 say() { echo "[roll.sh] $*"; }
 
@@ -80,12 +87,13 @@ if [[ -e $FAILED ]]; then
   exit 1
 fi
 
-"$BIN" --write --report "$REPORT" || { say "arb-roll failed; nothing restarted"; exit 1; }
+"$BIN" --write --report "$REPORT" "${KEEP[@]}" || { say "arb-roll failed; nothing restarted"; exit 1; }
 
 added=$(jq '.added | length' "$REPORT")
+moved_out=$(jq '(.moved_out // []) | length' "$REPORT")
 # The families this arb-roll build rolls; the trader must name the same ones.
 stems=$(jq -r '(.stems // []) | join(" ")' "$REPORT")
-want=$(( $(jq '.pairs_before' "$REPORT") + added ))
+want=$(( $(jq '.pairs_before' "$REPORT") + added - moved_out ))
 backup=
 wrote=
 if (( added > 0 )); then
@@ -160,7 +168,7 @@ done
 
 # The dashboard resolves pairs through arb-core, like the trader.
 systemctl --user try-restart "$DASH" || say "the dashboard would not restart"
-say "live: $want pairs ($added new)"
+say "live: $want pairs ($added new, $moved_out settled moved out)"
 
 # Every roll that adds pairs leaves a copy of the registry; keep the last ten.
 mapfile -t stale < <(ls -1t "$REGISTRY".bak-roll-* 2>/dev/null | tail -n +11)

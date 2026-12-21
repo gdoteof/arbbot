@@ -10,6 +10,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::plan::{Entry, Held, Roll};
+use crate::purge::Pair;
 
 #[derive(Deserialize)]
 struct Doc {
@@ -34,6 +35,8 @@ struct LightLeg {
 pub struct Loaded {
     pub text: String,
     pub held: Held,
+    /// Every entry and its legs, in the file's order.
+    pub pairs: Vec<Pair>,
     /// Every pair that carries a `roll` block.
     pub rolled: Vec<(String, Roll)>,
     /// Pairs whose id has the rolled shape and that carry no `roll` block: no
@@ -44,8 +47,9 @@ pub struct Loaded {
 pub fn parse(text: &str) -> Result<Loaded, String> {
     let doc: Doc = serde_yaml::from_str(text).map_err(|e| e.to_string())?;
     let mut held = Held::default();
-    let (mut rolled, mut blockless) = (Vec::new(), Vec::new());
+    let (mut rolled, mut blockless, mut pairs) = (Vec::new(), Vec::new(), Vec::new());
     for r in doc.relationships {
+        pairs.push(Pair { id: r.id.clone(), legs: r.legs.iter().map(|l| (l.venue.clone(), l.market_id.clone())).collect() });
         for l in r.legs {
             held.legs.insert((l.venue, l.market_id), r.id.clone());
         }
@@ -58,7 +62,7 @@ pub fn parse(text: &str) -> Result<Loaded, String> {
             return Err(format!("{} is in the registry twice", r.id));
         }
     }
-    Ok(Loaded { text: text.to_string(), held, rolled, blockless })
+    Ok(Loaded { text: text.to_string(), held, pairs, rolled, blockless })
 }
 
 /// `s` as a single-quoted YAML scalar. Every string is written this way: the
