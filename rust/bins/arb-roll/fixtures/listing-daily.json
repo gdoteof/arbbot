@@ -1,0 +1,106 @@
+{
+ "kalshi": {
+  "KXAAAGASD": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXAAAGASD-26DEC22",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.3000 on Dec 22, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASD-26DEC22-3.3000"
+       },
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.3050 on Dec 22, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASD-26DEC22-3.3050"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXDIESELD": [
+   {
+    "cursor": "",
+    "events": [
+     {
+      "event_ticker": "KXDIESELD-26DEC22",
+      "exchange_index": 0,
+      "markets": [
+       {
+        "close_time": "2026-12-22T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Diesel Price on December 22, 2026 is above $4.970, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXDIESELD-26DEC22-T4.970"
+       }
+      ],
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pmus": {
+  "gas": [
+   {
+    "events": [
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.3000 for December 22, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-day-2026-12-22-gt3pt3000"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.3050 for December 22, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-day-2026-12-22-gt3pt3050"
+       }
+      ],
+      "slug": "usgas-day-2026-12-22"
+     },
+     {
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of diesel is greater than $4.9700 for December 22, 2026. Outcome sourced from AAA. This market settles based on the US national average diesel prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usdsl-day-2026-12-22-gt4pt9700"
+       }
+      ],
+      "slug": "usdsl-day-2026-12-22"
+     }
+    ]
+   }
+  ]
+ }
+}

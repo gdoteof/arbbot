@@ -17,7 +17,8 @@
 
 /// The stems `arb-roll` may write. A family in `config/rollers.yaml` whose
 /// stem is missing here has no resolve date, and `arb-roll` refuses it.
-pub const STEMS: &[&str] = &["bbw", "bestaiwk", "dslw", "gasw", "hormuz", "nflx", "njgasw", "rt"];
+pub const STEMS: &[&str] =
+    &["bbw", "bestaiwk", "dsld", "dslw", "gasd", "gasw", "hormuz", "nflx", "njgasw", "rt"];
 
 const MONTHS: [&str; 12] =
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];

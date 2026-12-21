@@ -919,4 +919,27 @@ mod tests {
         let p = planned(&pages(), &Held::default(), parse_z("2026-12-24T00:00:00Z").unwrap());
         assert!(find(&p, "xvus-bbw-26dec29-song-lastchristmas").roll.windows.is_empty());
     }
+
+    /// A daily market opens the morning before its figure and Kalshi stops
+    /// trading it that night, before AAA publishes anything for the date.
+    /// The weekly families' "00:00 ET on the last trading day" would stop it
+    /// before it opened; it stops an hour before Kalshi does.
+    #[test]
+    fn a_daily_instance_trades_until_an_hour_before_kalshi_stops() {
+        // Both venues' listings of 2026-12-21, cut down to three markets.
+        let pages: crate::venues::Pages = serde_json::from_str(include_str!("../fixtures/listing-daily.json")).unwrap();
+        let p = planned(&pages, &Held::default(), parse_z("2026-12-21T13:05:00Z").unwrap());
+        let ids: Vec<&str> = p.add.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["xvus-dsld-26dec22-gt4p97", "xvus-gasd-26dec22-gt3p30", "xvus-gasd-26dec22-gt3p305"]);
+        assert_eq!(p.flagged, Vec::<String>::new());
+        let e = find(&p, "xvus-gasd-26dec22-gt3p305");
+        assert_eq!(legs(e), ("KXAAAGASD-26DEC22-3.3050", "aaagaspc-usgas-day-2026-12-22-gt3pt3050"));
+        // Kalshi stops at 23:59 ET on the 21st.
+        assert_eq!(fmt_z(e.roll.stop), "2026-12-22T03:59:00Z");
+        assert!(e.roll.windows.is_empty());
+        assert_eq!(arb_core::resolve::resolve_date(&e.id).map(|d| d.0), Some("2026-12-22"));
+        // The same morning's run a day later finds the market closed.
+        let p = planned(&pages, &Held::default(), parse_z("2026-12-22T13:05:00Z").unwrap());
+        assert_eq!(p.add.len(), 0);
+    }
 }
