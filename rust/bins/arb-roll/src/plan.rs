@@ -8,7 +8,7 @@ use arb_core::resolve::iso_from_day;
 use serde::{Deserialize, Serialize};
 
 use crate::spec::{Family, Stop};
-use crate::template::{ascii_text, iso_day, parse_date, parse_strike, slug, strike_key, Captures};
+use crate::template::{ascii_text, iso_day, month_tail, parse_date, parse_month, parse_strike, slug, strike_key, Captures};
 use crate::time::{et_day, et_midnight, fmt_z};
 
 /// An instance whose entries stop sooner than this is not added: the restart
@@ -126,6 +126,8 @@ pub struct Plan {
 struct Read {
     date: Option<i64>,
     date0: Option<i64>,
+    /// The day the figure comes out, where the text names it.
+    release: Option<i64>,
     name: Option<String>,
     artist: Option<String>,
     strike: Option<i64>,
@@ -149,6 +151,13 @@ fn read(caps: &Captures) -> Option<Read> {
         match hole.as_str() {
             "date" => set(&mut r.date, parse_date(text)?)?,
             "date0" => set(&mut r.date0, parse_date(text)?)?,
+            // A calendar month is the period from its first day to its last.
+            "month" => {
+                let (first, last) = parse_month(text)?;
+                set(&mut r.date0, first)?;
+                set(&mut r.date, last)?;
+            }
+            "release" => set(&mut r.release, parse_date(text)?)?,
             "strike" => set(&mut r.strike, parse_strike(text)?)?,
             "name" => set(&mut r.name, text.clone())?,
             "artist" => set(&mut r.artist, text.clone())?,
@@ -169,20 +178,37 @@ struct Key {
     strike: Option<i64>,
 }
 
-/// `offset` is the family's strike offset in whole units; `shift` is how much
-/// of it this venue's strike still needs to be in PM-US's terms.
-fn key(r: &Read, date: i64, offset: i64, shift: i64) -> Option<Key> {
+/// The end of a period moved out over the weekend days beyond it, as far as
+/// its month goes: with no figure on a weekend, "Oct 1 to Oct 30" (a Friday)
+/// and "October" are one period. `step` is 1 for a last day, -1 for a first.
+fn over_weekend(mut day: i64, step: i64) -> i64 {
+    // Epoch day 0 was a Thursday.
+    let weekend = |d: i64| (d + 3).rem_euclid(7) >= 5;
+    let month = |d: i64| iso_from_day(d)[..7].to_string();
+    while weekend(day + step) && month(day + step) == month(day) {
+        day += step;
+    }
+    day
+}
+
+/// `shift` is how much of the family's strike offset this venue's strike
+/// still needs to be in PM-US's terms, in the family's strike units.
+fn key(f: &Family, r: &Read, date: i64, shift: i64) -> Option<Key> {
     let (name, artist) = (r.name.as_deref().map(slug).unwrap_or_default(), r.artist.as_deref().map(slug).unwrap_or_default());
     // A name that folds to nothing would pair with every other such name.
     if (r.name.is_some() && name.is_empty()) || (r.artist.is_some() && artist.is_empty()) {
         return None;
     }
-    // "Above N-1" is "at least N" only on a whole-number scale: above 89.5 is
-    // 90 or more, and no offset makes that "90.5 or more".
-    if offset != 0 && r.strike.is_some_and(|s| s % 10_000 != 0) {
+    // "Above N-1" is "at least N" only on the scale the figure is published
+    // on: above 89.5 is 90 or more, and no offset makes that "90.5 or more".
+    if f.strike_offset != 0 && r.strike.is_some_and(|s| s % f.strike_unit != 0) {
         return None;
     }
-    Some(Key { date, date0: r.date0, name, artist, strike: r.strike.map(|s| s + shift * 10_000) })
+    let (date, date0) = match f.weekdays_only {
+        true => (over_weekend(date, 1), r.date0.map(|d| over_weekend(d, -1))),
+        false => (date, r.date0),
+    };
+    Some(Key { date, date0, name, artist, strike: r.strike.map(|s| s + shift * f.strike_unit) })
 }
 
 fn kalshi_key(f: &Family, m: &KalshiMarket) -> Option<Key> {
@@ -191,32 +217,39 @@ fn kalshi_key(f: &Family, m: &KalshiMarket) -> Option<Key> {
         caps.extend(t.capture(&m.subtitle)?);
     }
     let r = read(&caps)?;
-    let second = read(&f.k_secondary.capture(&m.rules_secondary)?)?;
     let agrees = |a: Option<i64>, b: Option<i64>| b.is_none() || a == b;
-    if !agrees(r.date, second.date) || !agrees(r.date0, second.date0) {
-        return None;
-    }
-    key(&r, r.date?, f.strike_offset, f.strike_offset)
+    let second = |t: &crate::template::Template| {
+        let s = read(&t.capture(&m.rules_secondary)?)?;
+        (agrees(r.date, s.date) && agrees(r.date0, s.date0)).then_some(())
+    };
+    f.k_secondary.iter().find_map(second)?;
+    key(f, &r, r.date?, f.strike_offset)
 }
 
 /// `(film code, date)` when `slug` is one of this family's PM-US events.
 fn pmus_event(f: &Family, slug: &str) -> Option<(String, i64)> {
-    let rest = slug.strip_prefix(f.event_prefix.as_str())?;
-    let (mid, ymd) = rest.split_at_checked(rest.len().checked_sub(10)?)?;
-    let day = iso_day(ymd)?;
-    if !f.film {
-        return mid.is_empty().then(|| (String::new(), day));
+    let (head, date) = slug.split_at_checked(slug.len().checked_sub(if f.event_month { 7 } else { 10 })?)?;
+    let day = if f.event_month { month_tail(date)? } else { iso_day(date)? };
+    // Each hole is one word of the slug, so `{mon}-` cannot swallow `hi-yr-`.
+    let caps = f.event.capture(head)?;
+    if !caps.iter().all(|(_, word)| word.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())) {
+        return None;
     }
-    let film = mid.strip_suffix('-')?;
-    (!film.is_empty() && film.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()))
-        .then(|| (film.to_string(), day))
+    let film = caps.into_iter().find(|(hole, _)| hole == "film").map(|(_, word)| word).unwrap_or_default();
+    Some((film, day))
 }
 
 fn pmus_key(f: &Family, m: &PmusMarket, day: i64) -> Option<Key> {
     f.p_rules.iter().find_map(|t| {
         let r = read(&t.capture(&m.description)?)?;
-        // A text that names a date must name the event's.
-        (r.date.is_none() || r.date == Some(day)).then(|| key(&r, day, f.strike_offset, 0))?
+        let date = match r.release {
+            // The event is filed under the day the figure comes out. The text
+            // must name that day, and the market is the period it names.
+            Some(release) => (release == day).then_some(r.date)??,
+            // A text that names a date must name the event's.
+            None => (r.date.is_none() || r.date == Some(day)).then_some(day)?,
+        };
+        key(f, &r, date, 0)
     })
 }
 
@@ -308,6 +341,9 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
     let mut k_events: BTreeMap<&str, (usize, usize, &KalshiMarket)> = BTreeMap::new();
     for m in listing.kalshi.get(&f.series).into_iter().flatten() {
         let key = kalshi_key(f, m);
+        if key.is_none() && f.k_other.iter().any(|t| t.capture(&m.rules_primary).is_some()) {
+            continue;
+        }
         if m.status == "active" {
             let e = k_events.entry(m.event_ticker.as_str()).or_insert((0, 0, m));
             e.0 += 1;
@@ -332,7 +368,7 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
 
     // ---- PM-US: every market of the family's events.
     let mut p_side = Vec::new();
-    let mut film_of: HashMap<&str, String> = HashMap::new();
+    let mut event_of: HashMap<&str, (String, i64)> = HashMap::new();
     let mut p_events: BTreeMap<&str, (usize, usize, &PmusMarket)> = BTreeMap::new();
     for m in listing.pmus.get(&f.tag).into_iter().flatten() {
         let Some((film, day)) = pmus_event(f, &m.event_slug) else { continue };
@@ -343,7 +379,7 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
             e.1 += usize::from(key.is_some());
         }
         if let Some(k) = key {
-            film_of.insert(m.slug.as_str(), film);
+            event_of.insert(m.slug.as_str(), (film, day));
             p_side.push((k, m));
         }
     }
@@ -415,7 +451,8 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
             flags.insert(format!("{label}: {} / {} is not plain ASCII; not added", k.ticker, p.slug));
             continue;
         }
-        let resolves = key.date + f.resolves_after;
+        let Some((film, event_day)) = event_of.get(p.slug.as_str()) else { continue };
+        let resolves = if f.by_release { *event_day } else { key.date + f.resolves_after };
         // The day Kalshi's last trading second falls on: a close at 00:00 sharp
         // is the day before, like one at 23:59.
         let last_day = et_day(k.close_ts - 1);
@@ -432,7 +469,7 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
         let fill = |hole: &str| match hole {
             "strike" => key.strike.map(strike_key),
             "name" => Some(key.name.clone()),
-            "film" => film_of.get(p.slug.as_str()).cloned(),
+            "film" => Some(film.clone()),
             _ => None,
         };
         let Some(id) = f.key.render(fill).map(|k| arb_core::roll::rel_id(&f.stem, resolves, &k)) else { continue };
@@ -978,5 +1015,235 @@ mod tests {
         assert_eq!(p.flagged, Vec::<String>::new());
         assert_eq!(legs(find(&p, "xvus-gasw-26dec21-gt3p34")), ("KXAAAGASW-26DEC21-3.3400", "aaagaspc-usgas-week-2026-12-21-gt3pt3400"));
         assert_eq!(legs(find(&p, "xvus-gasd-26dec21-gt3p34")), ("KXAAAGASD-26DEC21-3.3400", "aaagaspc-usgas-day-2026-12-21-gt3pt3400"));
+    }
+
+    /// Both venues' listings of 2026-12-21 for the monthly families, cut down
+    /// to a few markets each. What a family must pass over is left in: the
+    /// January CPI Kalshi lists a year ahead, the quarter's Treasury range in
+    /// the month's series, and PM-US's year-long unemployment event and
+    /// one-day Treasury event.
+    fn monthly() -> crate::venues::Pages {
+        serde_json::from_str(include_str!("../fixtures/listing-monthly.json")).unwrap()
+    }
+
+    fn monthly_now() -> i64 {
+        parse_z("2026-12-21T22:00:00Z").unwrap()
+    }
+
+    /// Text replaced throughout some Kalshi series and PM-US tags of `pages`.
+    fn reword(pages: &mut crate::venues::Pages, kalshi: &[&str], pmus: &[&str], edits: &[(&str, &str)]) {
+        let swap = |v: &mut Vec<serde_json::Value>| {
+            let mut text = serde_json::to_string(v).unwrap();
+            for (from, to) in edits {
+                assert!(text.contains(from), "{from:?} is not in the fixture");
+                text = text.replace(from, to);
+            }
+            *v = serde_json::from_str(&text).unwrap();
+        };
+        kalshi.iter().for_each(|s| swap(pages.kalshi.get_mut(*s).unwrap()));
+        pmus.iter().for_each(|t| swap(pages.pmus.get_mut(*t).unwrap()));
+    }
+
+    fn ids_of<'a>(p: &'a Plan, stem: &str) -> Vec<&'a str> {
+        p.add.iter().map(|e| e.id.as_str()).filter(|id| id.starts_with(&format!("xvus-{stem}-"))).collect()
+    }
+
+    /// The fixture's markets were paired by hand on 2026-12-12 and 12-19 as
+    /// `xvus-cpi-26dec-*`, `-nfp-`, `-u3-`, `-gas-`, `-dsl-` and `-ust-`. The
+    /// roller pairs the same legs and stops their entries when the
+    /// hand-written rows of config/exit-blackouts.yaml do.
+    #[test]
+    fn the_monthly_families_pair_what_was_paired_by_hand() {
+        let p = planned(&monthly(), &Held::default(), monthly_now());
+        assert_eq!(p.flagged, Vec::<String>::new());
+        let ids: Vec<&str> = p.add.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "xvus-cpim-27jan13-coremom-gt0p30",
+                "xvus-cpim-27jan13-coreyoy-gt3p10",
+                "xvus-cpim-27jan13-mom-gt0",
+                "xvus-cpim-27jan13-mom-gt0p30",
+                "xvus-cpim-27jan13-mom-gtn0p10",
+                "xvus-cpim-27jan13-yoy-gt3p30",
+                "xvus-dslm-26dec31-gt5",
+                "xvus-gasm-26dec31-max-gt3p60",
+                "xvus-gasm-26dec31-min-lt3p05",
+                "xvus-gasm-26dec31-on-gt3p20",
+                "xvus-gasm-26dec31-on-gt3p30",
+                "xvus-nfpm-27jan08-gt0",
+                "xvus-nfpm-27jan08-gt100000",
+                "xvus-u3m-27jan08-gt4p10",
+                "xvus-ustm-26dec31-10y-hi-gte5p15",
+                "xvus-ustm-26dec31-10y-lo-lte4p75",
+                "xvus-ustm-26dec31-2y-lo-lte4p45",
+            ]
+        );
+        // A month and a release day: the id carries the day the figure comes
+        // out, which only PM-US's text and slug name. A negative strike, and
+        // one with a thousands comma on both venues.
+        assert_eq!(legs(find(&p, "xvus-cpim-27jan13-mom-gtn0p10")), ("KXCPI-26DEC-T-0.1", "cpic-uscpi-dec-mom-2027-01-13-gtneg0pt1pct"));
+        assert_eq!(legs(find(&p, "xvus-nfpm-27jan08-gt100000")), ("KXPAYROLLS-26DEC-T100000", "nfpc-usnfp-sa-december-2027-01-08-gt100k"));
+        assert_eq!(legs(find(&p, "xvus-gasm-26dec31-max-gt3p60")), ("KXAAAGASMAXM-26DEC31-3.60", "aaagaspc-usgas-highm-2026-12-31-gt3pt6000"));
+        // Kalshi's "above 5.14" is PM-US's "5.15 or more", and "below 4.46"
+        // is "4.45 or less": a hundredth, the step Treasury publishes in.
+        assert_eq!(legs(find(&p, "xvus-ustm-26dec31-10y-hi-gte5p15")), ("KX10YRDIRHM-26DEC31H-T5.14", "tenyc-10yr-hi-mth-12-2026-gte5pt15"));
+        assert_eq!(legs(find(&p, "xvus-ustm-26dec31-2y-lo-lte4p45")), ("KX2YRDIRLM-26DEC31L-T4.46", "twoyc-2yr-lw-mth-12-2026-lte4pt45"));
+
+        let stop = |id: &str| fmt_z(find(&p, id).roll.stop);
+        let resolves = |id: &str| arb_core::resolve::resolve_date(id).map(|d| d.0);
+        // `cpi-26dec`: 00:00 ET on the day of the print.
+        assert_eq!((stop("xvus-cpim-27jan13-mom-gt0"), resolves("xvus-cpim-27jan13-mom-gt0")), ("2027-01-13T05:00:00Z".into(), Some("2027-01-13")));
+        assert_eq!(stop("xvus-cpim-27jan13-coreyoy-gt3p10"), "2027-01-13T05:00:00Z", "Kalshi closes the core markets four minutes earlier");
+        // `nfp-26dec` and `u3-26dec`.
+        assert_eq!(stop("xvus-nfpm-27jan08-gt0"), "2027-01-08T05:00:00Z");
+        assert_eq!(stop("xvus-u3m-27jan08-gt4p10"), "2027-01-08T05:00:00Z");
+        // `gas-26dec` and `dsl-26dec`: Kalshi stops at 23:59 ET on the 30th.
+        assert_eq!((stop("xvus-gasm-26dec31-on-gt3p30"), resolves("xvus-gasm-26dec31-on-gt3p30")), ("2026-12-30T05:00:00Z".into(), Some("2026-12-31")));
+        assert_eq!(stop("xvus-gasm-26dec31-min-lt3p05"), "2026-12-30T05:00:00Z");
+        assert_eq!(stop("xvus-dslm-26dec31-gt5"), "2026-12-30T05:00:00Z");
+        // `ust-26dec`: Kalshi stops at 15:30 ET on the 31st.
+        assert_eq!(stop("xvus-ustm-26dec31-10y-lo-lte4p75"), "2026-12-31T05:00:00Z");
+        // One open row an instance, whatever number of families share its stem.
+        let rows = blackout_rows(p.add.iter().map(|e| (e.id.as_str(), &e.roll)), monthly_now()).unwrap();
+        let families: Vec<&str> = rows.iter().map(|r| r.family.as_str()).collect();
+        assert_eq!(families, ["-cpim-27jan13-", "-dslm-26dec31-", "-gasm-26dec31-", "-nfpm-27jan08-", "-u3m-27jan08-", "-ustm-26dec31-"]);
+
+        // Passed over, and none of it a reworded rule: see `monthly`.
+        let notes = p.notes.join("\n");
+        assert!(!notes.contains("do not read as the template"), "{notes}");
+        assert!(notes.contains("KXCPI: 2 Kalshi event(s), 1 PM-US event(s), 3 pair(s)"), "{notes}");
+        assert!(notes.contains("KX10YRDIRHM: 1 Kalshi event(s), 1 PM-US event(s), 1 pair(s)"), "{notes}");
+        assert!(notes.contains("KXU3: 1 Kalshi event(s), 1 PM-US event(s), 1 pair(s)"), "{notes}");
+        assert!(crate::registry_io::entries_yaml(&p.add).is_ascii());
+
+        // Held by hand under the old ids, nothing is added a second time.
+        let mut held = Held::default();
+        for e in &p.add {
+            for l in &e.legs {
+                held.legs.insert((l.venue.clone(), l.market_id.clone()), format!("hand-{}", e.id));
+            }
+        }
+        let again = planned(&monthly(), &held, monthly_now());
+        assert_eq!((again.add.len(), again.flagged.len()), (0, 0));
+    }
+
+    /// Kalshi's Treasury range runs from the month's first calendar day to its
+    /// last business day; PM-US names the calendar month. October 2026 was
+    /// "Oct 1, 2026 and Oct 30, 2026" on Kalshi. No rate is published on a
+    /// weekend, so the two are one period, and only then.
+    #[test]
+    fn a_month_that_stops_on_a_friday_is_the_whole_month() {
+        const K: [&str; 3] = ["KX10YRDIRHM", "KX10YRDIRLM", "KX2YRDIRLM"];
+        let moved = |first: &str, last: &str, close: &str, month: &str, tail: &str| {
+            let mut pages = monthly();
+            reword(&mut pages, &K, &[], &[("Dec 1, 2026", first), ("Dec 31, 2026", last), ("2026-12-31T20:30:00Z", close)]);
+            reword(&mut pages, &[], &["treasuries"], &[("December, 2026", month), ("mth-12-2026", tail)]);
+            planned(&pages, &Held::default(), monthly_now())
+        };
+        // January 2027 ends on a Sunday; its last business day is the 29th.
+        let p = moved("Jan 1, 2027", "Jan 29, 2027", "2027-01-29T20:30:00Z", "January, 2027", "mth-01-2027");
+        assert_eq!(p.flagged, Vec::<String>::new());
+        assert_eq!(ids_of(&p, "ustm"), ["xvus-ustm-27jan31-10y-hi-gte5p15", "xvus-ustm-27jan31-10y-lo-lte4p75", "xvus-ustm-27jan31-2y-lo-lte4p45"]);
+        let e = find(&p, "xvus-ustm-27jan31-10y-hi-gte5p15");
+        assert_eq!(legs(e), ("KX10YRDIRHM-26DEC31H-T5.14", "tenyc-10yr-hi-mth-01-2027-gte5pt15"));
+        // Entries stop at the start of Kalshi's last trading day, the Friday.
+        assert_eq!(fmt_z(e.roll.stop), "2027-01-29T05:00:00Z");
+        // August 2027 starts on a Sunday, and Kalshi might start on the Monday.
+        let p = moved("Aug 2, 2027", "Aug 31, 2027", "2027-08-31T19:30:00Z", "August, 2027", "mth-08-2027");
+        assert_eq!(ids_of(&p, "ustm").len(), 3);
+        // July 2027 ends on a Saturday, as October 2026 did. The period is
+        // still July's, and the pair is dated to July's last day.
+        let p = moved("Jul 1, 2027", "Jul 30, 2027", "2027-07-30T19:30:00Z", "July, 2027", "mth-07-2027");
+        assert_eq!(ids_of(&p, "ustm"), ["xvus-ustm-27jul31-10y-hi-gte5p15", "xvus-ustm-27jul31-10y-lo-lte4p75", "xvus-ustm-27jul31-2y-lo-lte4p45"]);
+
+        // A range that leaves out a business day is not the month. Each of
+        // these is two other periods and not a pair gone wrong, so nothing
+        // is flagged either. The 28th is a Thursday, and the Friday's rate
+        // counts on PM-US:
+        let apart = |p: Plan| assert_eq!((ids_of(&p, "ustm").len(), p.flagged.len()), (0, 0), "{:?} {:?}", p.add.len(), p.flagged);
+        apart(moved("Jan 1, 2027", "Jan 28, 2027", "2027-01-28T20:30:00Z", "January, 2027", "mth-01-2027"));
+        // July 2027 ends on a Saturday, and a range to the Thursday leaves
+        // out the Friday, however close to the month's end it stops.
+        apart(moved("Jul 1, 2027", "Jul 29, 2027", "2027-07-29T19:30:00Z", "July, 2027", "mth-07-2027"));
+        // A start on the Tuesday leaves out Monday the 2nd.
+        apart(moved("Aug 3, 2027", "Aug 31, 2027", "2027-08-31T19:30:00Z", "August, 2027", "mth-08-2027"));
+        // May 2027 ends on a Monday. It is a holiday, and nothing here knows
+        // that: a weekday between the two ends is left for a person.
+        apart(moved("May 1, 2027", "May 28, 2027", "2027-05-28T19:30:00Z", "May, 2027", "mth-05-2027"));
+        // Another month on the two venues.
+        apart(moved("Jan 1, 2027", "Jan 29, 2027", "2027-01-29T20:30:00Z", "February, 2027", "mth-02-2027"));
+        // The fuel families are published every day and take no such latitude.
+        let mut pages = monthly();
+        reword(&mut pages, &["KXAAAGASMAXM"], &[], &[("December 31, 2026", "December 26, 2026")]);
+        let p = planned(&pages, &Held::default(), monthly_now());
+        assert!(!p.add.iter().any(|e| e.id.contains("-max-")), "Dec 26, 2026 is a Saturday");
+    }
+
+    /// PM-US files a CPI or jobs event under the day the figure comes out and
+    /// names that day in its text. A text and a slug that disagree are not
+    /// one release, and a slug that only looks like the family's is not its.
+    #[test]
+    fn the_release_day_is_the_one_in_pm_uss_slug_and_text() {
+        let mut pages = monthly();
+        reword(&mut pages, &[], &["cpi"], &[("scheduled for release on January 13, 2027", "scheduled for release on January 14, 2027")]);
+        let p = planned(&pages, &Held::default(), monthly_now());
+        assert_eq!(ids_of(&p, "cpim"), Vec::<&str>::new());
+        assert_eq!(p.flagged.iter().filter(|f| f.contains("reads as the template")).count(), 4, "{:?}", p.flagged);
+        assert_eq!(ids_of(&p, "nfpm").len(), 2);
+
+        // The month in PM-US's text is the market: December's event does not
+        // pair with Kalshi's January.
+        let mut pages = monthly();
+        reword(&mut pages, &["KXCPI"], &[], &[("in December 2026,", "in March 2027,")]);
+        let p = planned(&pages, &Held::default(), monthly_now());
+        assert_eq!(ids_of(&p, "cpim").iter().filter(|id| id.contains("-mom-")).count(), 0);
+
+        // A Kalshi close moved to the day after the print is flagged, not
+        // given a cutoff a day late.
+        let mut pages = monthly();
+        set_kalshi(&mut pages, "KXU3-26DEC-T4.1", "close_time", serde_json::json!("2027-01-09T13:29:00Z"));
+        let p = planned(&pages, &Held::default(), monthly_now());
+        assert_eq!(ids_of(&p, "u3m"), Vec::<&str>::new());
+        assert!(p.flagged.iter().any(|f| f.starts_with("KXU3: KXU3-26DEC stops trading")), "{:?}", p.flagged);
+    }
+
+    /// Kalshi's payrolls and unemployment markets have carried two secondary
+    /// texts under one primary text, and PM-US two links to its product
+    /// terms. Each was read; anything else is still a reworded rule.
+    #[test]
+    fn a_wording_read_on_an_earlier_instance_still_pairs() {
+        let with = |edit: &dyn Fn(&mut crate::venues::Pages)| {
+            let mut pages = monthly();
+            edit(&mut pages);
+            planned(&pages, &Held::default(), monthly_now())
+        };
+        // November's unemployment market had no secondary text at all.
+        let p = with(&|pg| set_kalshi(pg, "KXU3-26DEC-T4.1", "rules_secondary", serde_json::json!("")));
+        assert_eq!((ids_of(&p, "u3m"), p.flagged.len()), (vec!["xvus-u3m-27jan08-gt4p10"], 0));
+        let p = with(&|pg| set_kalshi(pg, "KXU3-26DEC-T4.1", "rules_secondary", serde_json::json!("Revisions will be used.")));
+        assert_eq!(ids_of(&p, "u3m"), Vec::<&str>::new());
+        assert!(p.flagged.iter().any(|f| f.contains("Kalshi event KXU3-26DEC reads as the template")), "{:?}", p.flagged);
+        // November's payrolls markets said when they close.
+        let closes = "The market closes at 8:29 AM ET on the expected date of the data release.";
+        let p = with(&|pg| ["KXPAYROLLS-26DEC-T0", "KXPAYROLLS-26DEC-T100000"].iter().for_each(|t| set_kalshi(pg, t, "rules_secondary", serde_json::json!(closes))));
+        assert_eq!((ids_of(&p, "nfpm").len(), p.flagged.len()), (2, 0));
+        // October's payrolls event linked the dated copy of the terms.
+        let terms = "https://polymarketexchange.com/files/product-terms/NFPC.pdf";
+        let p = with(&|pg| reword(pg, &[], &["jobs"], &[(terms, "https://www.polymarketexchange.com/files/products/PMUS%20-%20NFPC%20-%20(2026.04.03).pdf")]));
+        assert_eq!((ids_of(&p, "nfpm").len(), p.flagged.len()), (2, 0));
+        let p = with(&|pg| reword(pg, &[], &["jobs"], &[(terms, "https://polymarketexchange.com/files/product-terms/NFPC-2.pdf")]));
+        assert_eq!(ids_of(&p, "nfpm"), Vec::<&str>::new());
+        assert_eq!(p.flagged.len(), 1, "{:?}", p.flagged);
+    }
+
+    #[test]
+    fn an_offset_strike_must_be_on_the_figures_own_step() {
+        // Treasury publishes hundredths: "above 5.145" is not "5.155 or more".
+        let mut pages = monthly();
+        reword(&mut pages, &["KX10YRDIRHM"], &[], &[("above 5.14%", "above 5.145%")]);
+        reword(&mut pages, &[], &["treasuries"], &[("greater than or equal to 5.15%", "greater than or equal to 5.155%")]);
+        let p = planned(&pages, &Held::default(), monthly_now());
+        assert_eq!(ids_of(&p, "ustm"), ["xvus-ustm-26dec31-10y-lo-lte4p75", "xvus-ustm-26dec31-2y-lo-lte4p45"]);
     }
 }

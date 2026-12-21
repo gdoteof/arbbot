@@ -1,0 +1,659 @@
+{
+ "kalshi": {
+  "KXAAAGASM": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXAAAGASM-26DEC31",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.20 on Dec 31, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASM-26DEC31-3.20"
+       },
+       {
+        "close_time": "2026-12-31T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If average regular gas prices for United States are strictly greater than $3.30 on Dec 31, 2026 according to AAA, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASM-26DEC31-3.30"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXAAAGASMAXM": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXAAAGASMAXM-26DEC31",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If AAA reports that the maximum price of national average regular gas for the US is greater than $3.60 at any time from December 1, 2026 through December 31, 2026, inclusive, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASMAXM-26DEC31-3.60"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXAAAGASMINM": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXAAAGASMINM-26DEC31",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If AAA reports that the price of national average regular gas for the US is lower than $3.05 at any time from December 1, 2026 through December 31, 2026, inclusive, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXAAAGASMINM-26DEC31-3.05"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXDIESELMON": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXDIESELMON-26DEC31",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "AAA",
+        "url": "https://gasprices.aaa.com/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T04:59:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Diesel Price on December 31, 2026 is above $5.00, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXDIESELMON-26DEC31-T5.00"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXCPI": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXCPI-26DEC",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "Bureau of Labor Statistics",
+        "url": "https://www.bls.gov/cpi/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-13T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Consumer Price Index (CPI) increases by more than -0.1% in December 2026, as reported to one decimal place, then the market resolves to Yes.",
+        "rules_secondary": "Please note: the Expiration Value is the single-decimal value published at the Source Agency. In the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown.",
+        "status": "active",
+        "ticker": "KXCPI-26DEC-T-0.1"
+       },
+       {
+        "close_time": "2027-01-13T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Consumer Price Index (CPI) increases by more than 0.0% in December 2026, as reported to one decimal place, then the market resolves to Yes.",
+        "rules_secondary": "Please note: the Expiration Value is the single-decimal value published at the Source Agency. In the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown.",
+        "status": "active",
+        "ticker": "KXCPI-26DEC-T0.0"
+       },
+       {
+        "close_time": "2027-01-13T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Consumer Price Index (CPI) increases by more than 0.3% in December 2026, as reported to one decimal place, then the market resolves to Yes.",
+        "rules_secondary": "Please note: the Expiration Value is the single-decimal value published at the Source Agency. In the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown.",
+        "status": "active",
+        "ticker": "KXCPI-26DEC-T0.3"
+       }
+      ]
+     },
+     {
+      "event_ticker": "KXCPI-27JAN",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "Bureau of Labor Statistics",
+        "url": "https://www.bls.gov/cpi/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-02-11T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Consumer Price Index (CPI) increases by more than 0.3% in January 2027, as reported to one decimal place, then the market resolves to Yes.",
+        "rules_secondary": "Please note: the Expiration Value is the single-decimal value published at the Source Agency. In the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown.",
+        "status": "active",
+        "ticker": "KXCPI-27JAN-T0.3"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXCPICORE": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXCPICORE-26DEC",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "Bureau of Labor Statistics",
+        "url": "https://www.bls.gov/cpi/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-13T13:25:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the seasonally adjusted Consumer Price Index for All Urban Consumers: All Items less Food and Energy for December 2026, as published by the Bureau of Labor Statistics, increases by above 0.3%, then the market resolves to Yes.",
+        "rules_secondary": "Please note that the value of the Underlying is the single-decimal value reported by the BLS.\n\nIn the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown.",
+        "status": "active",
+        "ticker": "KXCPICORE-26DEC-T0.3"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXCPIYOY": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXCPIYOY-26DEC",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "Bureau of Labor Statistics",
+        "url": "https://www.bls.gov/cpi/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-13T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Consumer Price Index (CPI) increases by more than 3.3% in the twelve months ending December 2026 (as represented by the one-decimal place value reported by the Bureau of Labor Statistics), then the market resolves to Yes.",
+        "rules_secondary": "In the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown",
+        "status": "active",
+        "ticker": "KXCPIYOY-26DEC-T3.3"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXCPICOREYOY": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXCPICOREYOY-26DEC",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "Bureau of Labor Statistics",
+        "url": "https://www.bls.gov/cpi/"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-13T13:25:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the Consumer Price Index (CPI) for All Urban Consumers: All Items less Food and Energy increases by more than 3.1% in the twelve months ending December 2026 (as represented by the one-decimal place value reported by the Bureau of Labor Statistics), then the market resolves to Yes.",
+        "rules_secondary": "In the case of a delay in data caused by a federal government shutdown impacting the reliability of the Source Agency, the market\u2019s latest Expiration Date will be extended to the sooner of the release of the Underlying or six months after the end of the government shutdown.",
+        "status": "active",
+        "ticker": "KXCPICOREYOY-26DEC-T3.1"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXPAYROLLS": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXPAYROLLS-26DEC",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "BLS",
+        "url": "https://www.bls.gov/news.release/empsit.htm"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-08T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the increase in total non-farm payroll employment is above 0 as reported by the Bureau of Labor Statistics Monthly Employment Situation Report for the month of December 2026, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXPAYROLLS-26DEC-T0"
+       },
+       {
+        "close_time": "2027-01-08T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the increase in total non-farm payroll employment is above 100,000 as reported by the Bureau of Labor Statistics Monthly Employment Situation Report for the month of December 2026, then the market resolves to Yes.",
+        "rules_secondary": "",
+        "status": "active",
+        "ticker": "KXPAYROLLS-26DEC-T100000"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KXU3": [
+   {
+    "events": [
+     {
+      "event_ticker": "KXU3-26DEC",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "Bureau of Labor Statistics",
+        "url": "https://www.bls.gov/news.release/empsit.toc.htm"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-08T13:29:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the seasonally adjusted unemployment rate (U-3) reported by the Bureau of Labor Statistics in the Employment Situation Report is above 4.1% in December 2026, then the market resolves to Yes.",
+        "rules_secondary": "Use the \u201cUnemployment rate\u201d row in Summary Table A (\u201cHousehold data, seasonally adjusted\u201d) for the reference month. Use the percentage as published to one decimal place in the first official, non-preliminary release.",
+        "status": "active",
+        "ticker": "KXU3-26DEC-T4.1"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KX10YRDIRHM": [
+   {
+    "events": [
+     {
+      "event_ticker": "KX10YRDIRHM-26DEC31H",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "U.S. Department of the Treasury",
+        "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2026"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T20:30:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the daily published par yield for the 10-year U.S. Treasury is above 5.14% on any business day between Dec 1, 2026 and Dec 31, 2026, then the market resolves to Yes.",
+        "rules_secondary": "How this is resolved\nThis market covers the period between Dec 1, 2026 and Dec 31, 2026.\nResolution is based solely on the Daily Treasury Par Yield Curve Rate for the 10-year tenor as published by the U.S. Department of the Treasury for each business day in this period; intraday values are not considered.\nRevisions to the Underlying made after Expiration will not be accounted for in determining the Expiration Value.\n\nExpiration\nIf the threshold is met, the market may expire early in accordance with Rule 7.2.\nOtherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of the period.\nIf an Expiration Value cannot be determined, the Contract is subject to Rule 7.1 of the Rulebook.",
+        "status": "active",
+        "ticker": "KX10YRDIRHM-26DEC31H-T5.14"
+       }
+      ]
+     },
+     {
+      "event_ticker": "KX10YRDIRHM-27JAN01H",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "U.S. Department of the Treasury",
+        "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2026"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2027-01-01T15:00:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the daily published par yield for the 10Y U.S. Treasury is above 5.34% on any business day between Sep 28, 2026 and Jan 1, 2027, then the market resolves to Yes.",
+        "rules_secondary": "This market covers the period between Sep 28, 2026 and Jan 1, 2027. Resolution is based solely on the Daily Treasury Par Yield Curve Rate for the 10Y tenor as published by the U.S. Department of the Treasury for each business day in this period; intraday values are not considered. The first published value for each business day governs unless the Exchange determines a material error prior to that strike's expiration. If the threshold is met, the market may expire early in accordance with Rule 7.2. Otherwise, the market will expire by 7:00 PM ET on the first business day after the final daily value of the period is published, or one week after the period ends, whichever comes first.",
+        "status": "active",
+        "ticker": "KX10YRDIRHM-27JAN01H-T5.34"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KX10YRDIRLM": [
+   {
+    "events": [
+     {
+      "event_ticker": "KX10YRDIRLM-26DEC31L",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "U.S. Department of the Treasury",
+        "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2026"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T20:30:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the daily published par yield for the 10-year U.S. Treasury is below 4.76% on any business day between Dec 1, 2026 and Dec 31, 2026, then the market resolves to Yes.",
+        "rules_secondary": "How this is resolved\nThis market covers the period between Dec 1, 2026 and Dec 31, 2026.\nResolution is based solely on the Daily Treasury Par Yield Curve Rate for the 10-year tenor as published by the U.S. Department of the Treasury for each business day in this period; intraday values are not considered.\nRevisions to the Underlying made after Expiration will not be accounted for in determining the Expiration Value.\n\nExpiration\nIf the threshold is met, the market may expire early in accordance with Rule 7.2.\nOtherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of the period.\nIf an Expiration Value cannot be determined, the Contract is subject to Rule 7.1 of the Rulebook.",
+        "status": "active",
+        "ticker": "KX10YRDIRLM-26DEC31L-T4.76"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "KX2YRDIRLM": [
+   {
+    "events": [
+     {
+      "event_ticker": "KX2YRDIRLM-26DEC31L",
+      "exchange_index": 0,
+      "settlement_sources": [
+       {
+        "name": "U.S. Department of the Treasury",
+        "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=2026"
+       }
+      ],
+      "markets": [
+       {
+        "close_time": "2026-12-31T20:30:00Z",
+        "exchange_index": 0,
+        "rules_primary": "If the daily published par yield for the 2-year U.S. Treasury is below 4.46% on any business day between Dec 1, 2026 and Dec 31, 2026, then the market resolves to Yes.",
+        "rules_secondary": "How this is resolved\nThis market covers the period between Dec 1, 2026 and Dec 31, 2026.\nResolution is based solely on the Daily Treasury Par Yield Curve Rate for the 2-year generic constant-maturity tenor as published by the U.S. Department of the Treasury for each business day in this period; intraday values are not considered.\nRevisions to the Underlying made after Expiration will not be accounted for in determining the Expiration Value.\n\nExpiration\nIf the threshold is met, the market may expire early in accordance with Rule 7.2.\nOtherwise, the market will expire at 10:00 AM ET on the calendar day after the final day of the period.\nIf an Expiration Value cannot be determined, the Contract is subject to Rule 7.1 of the Rulebook.",
+        "status": "active",
+        "ticker": "KX2YRDIRLM-26DEC31L-T4.46"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ "pmus": {
+  "gas": [
+   {
+    "events": [
+     {
+      "slug": "usgas-lowm-2026-12-31",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is less than $3.0500 for any date from December 1, 2026 to December 31, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published by AAA at https://gasprices.aaa.com/. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf",
+        "slug": "aaagaspc-usgas-lowm-2026-12-31-lt3pt0500"
+       }
+      ]
+     },
+     {
+      "slug": "usgas-highm-2026-12-31",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.6000 for any date from December 1, 2026 to December 31, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published by AAA at https://gasprices.aaa.com/. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf",
+        "slug": "aaagaspc-usgas-highm-2026-12-31-gt3pt6000"
+       }
+      ]
+     },
+     {
+      "slug": "usgas-month-2026-12-31",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.2000 for December 31, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-month-2026-12-31-gt3pt2000"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of regular gas is greater than $3.3000 for December 31, 2026. Outcome sourced from AAA. This market settles based on the US national average gas prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usgas-month-2026-12-31-gt3pt3000"
+       }
+      ]
+     },
+     {
+      "slug": "usdsl-month-2026-12-31",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the US national average price of diesel is greater than $5.0000 for December 31, 2026. Outcome sourced from AAA. This market settles based on the US national average diesel prices published daily by AAA at https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00 AM ET on that date, provided the price has been updated for that date. If the price has not been updated at that time, the first price updated for that date will be used. If the price for the specified date has not been published within 3 calendar days (ET) of that date, this market will settle to No. For full rules, see: https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.",
+        "slug": "aaagaspc-usdsl-month-2026-12-31-gt5pt0000"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "cpi": [
+   {
+    "events": [
+     {
+      "slug": "uscpi-dec-mom-2027-01-13",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the one-month percent change in the seasonally adjusted Consumer Price Index for All Urban Consumers (CPI MoM) for December 2026 is above -0.1%. Outcome sourced from BLS. \n\nSettlement is based on the Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 13, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf the BLS does not publish CPI MoM for December 2026 on the Consumer Price Index scheduled release date, the first figure officially published by BLS for CPI MoM in December 2026 will be used for settlement. If no qualifying figure is published within three months of the scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf",
+        "slug": "cpic-uscpi-dec-mom-2027-01-13-gtneg0pt1pct"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the one-month percent change in the seasonally adjusted Consumer Price Index for All Urban Consumers (CPI MoM) for December 2026 is above 0.0%. Outcome sourced from BLS. \n\nSettlement is based on the Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 13, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf the BLS does not publish CPI MoM for December 2026 on the Consumer Price Index scheduled release date, the first figure officially published by BLS for CPI MoM in December 2026 will be used for settlement. If no qualifying figure is published within three months of the scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf",
+        "slug": "cpic-uscpi-dec-mom-2027-01-13-gt0pt0pct"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the one-month percent change in the seasonally adjusted Consumer Price Index for All Urban Consumers (CPI MoM) for December 2026 is above 0.3%. Outcome sourced from BLS. \n\nSettlement is based on the Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 13, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf the BLS does not publish CPI MoM for December 2026 on the Consumer Price Index scheduled release date, the first figure officially published by BLS for CPI MoM in December 2026 will be used for settlement. If no qualifying figure is published within three months of the scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf",
+        "slug": "cpic-uscpi-dec-mom-2027-01-13-gt0pt3pct"
+       }
+      ]
+     },
+     {
+      "slug": "uscpi-dec-yoy-2027-01-13",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if U.S. inflation, before seasonal adjustment, over the 12-month period ending in December 2026 (CPI YoY) is above 3.3%. Outcome sourced from BLS. \n\nSettlement is based on the Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 13, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf the BLS does not publish CPI YoY for December 2026 on the Consumer Price Index scheduled release date, the first figure officially published by BLS for CPI YoY in December 2026 will be used for settlement. If no qualifying figure is published within three months of the scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf",
+        "slug": "cpic-uscpi-dec-yoy-2027-01-13-gt3pt3pct"
+       }
+      ]
+     },
+     {
+      "slug": "uscpicore-dec-mom-2027-01-13",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the seasonally adjusted one-month percentage change in the Consumer Price Index for All Urban Consumers excluding food and energy in December 2026 (Core CPI MoM) is above 0.3%. Outcome sourced from BLS. \n\nSettlement is based on the Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 13, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf the BLS does not publish Core CPI MoM for December 2026 on the Consumer Price Index scheduled release date, the first figure officially published by BLS for Core CPI MoM in December 2026 will be used for settlement. If no qualifying figure is published within three months of the scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf",
+        "slug": "cpic-uscpicore-dec-mom-2027-01-13-gt0pt3pct"
+       }
+      ]
+     },
+     {
+      "slug": "uscpicore-dec-yoy-2027-01-13",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the percentage change in the Consumer Price Index for All Urban Consumers excluding food and energy, before seasonal adjustment, over the 12-month period ending in December 2026 (Core CPI YoY) is above 3.1%. Outcome sourced from BLS. \n\nSettlement is based on the Consumer Price Index release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 13, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf the BLS does not publish Core CPI YoY for December 2026 on the Consumer Price Index scheduled release date, the first figure officially published by BLS for Core CPI YoY in December 2026 will be used for settlement. If no qualifying figure is published within three months of the scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/CPIC.pdf",
+        "slug": "cpic-uscpicore-dec-yoy-2027-01-13-gt3pt1pct"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "jobs": [
+   {
+    "events": [
+     {
+      "slug": "usunemp-sa-hi-yr-2026-12-31",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the U.S. seasonally adjusted unemployment rate (U-3) reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for any month from October 2026 through December 2026 is greater than or equal to 4.4%. Outcome sourced from BLS.\n\nThis market settles based on the Employment Situation Report releases published by the Bureau of Labor Statistics (BLS), viewable at https://www.bls.gov/news.release/empsit.toc.htm. Each month's figure is taken as first published; later revisions will not be considered.\n\nIf the Bureau of Labor Statistics does not publish complete data for the specified period by March 31, 2027, 11:59 PM ET, this market will settle based on the data published up to that point.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/UNRTC.pdf",
+        "slug": "unrtc-usunemp-sa-hi-yr-2026-12-31-gte4pt4"
+       }
+      ]
+     },
+     {
+      "slug": "usunemp-sa-december-2027-01-08",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the U.S. seasonally adjusted unemployment rate (U-3) reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for December 2026 is above 4.1%. Outcome sourced from BLS.\n\nSettlement is based on the Employment Situation Report release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 8, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf no qualifying U.S. seasonally adjusted unemployment rate (U-3) figure for the specified month is released within three months of the Employment Situation Report scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://www.polymarketexchange.com/files/products/PMUS%20-%20URC%20-%20(2026.04.03).pdf",
+        "slug": "urc-usunemp-sa-december-2027-01-08-gt4pt1pct"
+       }
+      ]
+     },
+     {
+      "slug": "usnfp-sa-december-2027-01-08",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the change in total U.S. nonfarm payroll employment reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for December 2026 is above 0. Outcome sourced from BLS.\n\nSettlement is based on the Employment Situation Report release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 8, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf no qualifying change in U.S. nonfarm payroll employment figure for the specified month is released within three months of the Employment Situation Report scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/NFPC.pdf",
+        "slug": "nfpc-usnfp-sa-december-2027-01-08-gt0"
+       },
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the change in total U.S. nonfarm payroll employment reported by the Bureau of Labor Statistics (BLS) in the Employment Situation Report for December 2026 is above 100,000. Outcome sourced from BLS.\n\nSettlement is based on the Employment Situation Report release published by the Bureau of Labor Statistics (BLS), currently scheduled for release on January 8, 2027. Any subsequent revisions to this figure will not be considered for settlement purposes.\n\nIf no qualifying change in U.S. nonfarm payroll employment figure for the specified month is released within three months of the Employment Situation Report scheduled release date, this market will resolve based on data from the most recent previous month with available data.\n\nFor full rules, see: https://polymarketexchange.com/files/product-terms/NFPC.pdf",
+        "slug": "nfpc-usnfp-sa-december-2027-01-08-gt100k"
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "treasuries": [
+   {
+    "events": [
+     {
+      "slug": "2yr-lw-mth-12-2026",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the daily 2-year Treasury par yield curve rate is less than or equal to 4.45% for any date in December, 2026. Outcome sourced from the United States Department of the Treasury.\n\nThis market settles based on the Treasury Par Yield Curve Rates published daily by the U.S. Department of the Treasury at: https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
+        "slug": "twoyc-2yr-lw-mth-12-2026-lte4pt45"
+       }
+      ]
+     },
+     {
+      "slug": "10yr-lw-mth-12-2026",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the daily 10-year Treasury par yield curve rate is less than or equal to 4.75% for any date in December, 2026. Outcome sourced from the United States Department of the Treasury.\n\nThis market settles based on the Treasury Par Yield Curve Rates published daily by the U.S. Department of the Treasury at: https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
+        "slug": "tenyc-10yr-lw-mth-12-2026-lte4pt75"
+       }
+      ]
+     },
+     {
+      "slug": "10yr-hi-mth-12-2026",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the daily 10-year Treasury par yield curve rate is greater than or equal to 5.15% for any date in December, 2026. Outcome sourced from the United States Department of the Treasury.\n\nThis market settles based on the Treasury Par Yield Curve Rates published daily by the U.S. Department of the Treasury at: https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
+        "slug": "tenyc-10yr-hi-mth-12-2026-gte5pt15"
+       }
+      ]
+     },
+     {
+      "slug": "10yr-day-12-24-2026",
+      "active": true,
+      "closed": false,
+      "markets": [
+       {
+        "active": true,
+        "closed": false,
+        "description": "This market will settle to Yes if the daily 10-year Treasury par yield curve rate for December 24, 2026 is greater than or equal to 4.80%. Outcome sourced from the United States Department of the Treasury.\n\nThis market settles based on the Treasury Par Yield Curve Rates published daily by the U.S. Department of the Treasury at: https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve",
+        "slug": "tenyc-10yr-day-12-24-2026-gte4pt80"
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}
