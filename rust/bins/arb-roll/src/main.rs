@@ -199,6 +199,7 @@ fn run() -> Result<(), String> {
         "at": stamp,
         "wrote": a.write,
         "pairs_before": old.held.ids.len(),
+        "stems": arb_core::roll::STEMS,
         "added": plan.add.iter().map(|e| &e.id).collect::<Vec<_>>(),
         "registry_backup": backup,
         "blackout_rows": rows.len(),

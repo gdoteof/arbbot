@@ -1038,3 +1038,53 @@
   from: 2028-11-07T05:00:00Z   # 2028-11-07 00:00 ET
   why: general election 2028-11-07
   entries: true
+
+# The three mayoral races of the 2026-12-21 pairs. Each has a filing deadline that
+# removes names, a first vote that can decide the race or only narrow it, and a
+# last vote. Nashville's runoff date is not published yet, so that family stays
+# closed from the August vote on.
+
+- family: kcmayor-27
+  from: 2027-01-12T05:00:00Z   # 2027-01-12 00:00 ET
+  until: 2027-01-14T05:00:00Z
+  why: Kansas City filing closes 2027-01-12 17:00 CT; a candidate who does not file cannot win
+  entries: true
+
+- family: denvermayor-27
+  from: 2027-01-21T05:00:00Z   # 2027-01-21 00:00 ET
+  until: 2027-01-23T05:00:00Z
+  why: Denver nominating petitions are due 2027-01-21; a candidate who does not file cannot win
+  entries: true
+
+- family: denvermayor-27
+  from: 2027-04-06T04:00:00Z   # 2027-04-06 00:00 EDT
+  until: 2027-04-10T04:00:00Z
+  why: Denver general election 2027-04-06; a majority wins outright
+  entries: true
+
+- family: kcmayor-27
+  from: 2027-04-06T04:00:00Z   # 2027-04-06 00:00 EDT
+  until: 2027-04-10T04:00:00Z
+  why: Kansas City primary 2027-04-06; only the top two go on to the general election
+  entries: true
+
+- family: nashvillemayor-27
+  from: 2027-05-20T04:00:00Z   # 2027-05-20 00:00 EDT
+  until: 2027-05-22T04:00:00Z
+  why: Nashville qualifying closes 2027-05-20 12:00 CT; a candidate who does not qualify cannot win
+  entries: true
+
+- family: denvermayor-27
+  from: 2027-06-01T04:00:00Z   # 2027-06-01 00:00 EDT
+  why: Denver runoff 2027-06-01
+  entries: true
+
+- family: kcmayor-27
+  from: 2027-06-22T04:00:00Z   # 2027-06-22 00:00 EDT
+  why: Kansas City general election 2027-06-22
+  entries: true
+
+- family: nashvillemayor-27
+  from: 2027-08-05T04:00:00Z   # 2027-08-05 00:00 EDT
+  why: Nashville general election 2027-08-05; a runoff, if one is needed, follows in September on a date not yet published
+  entries: true

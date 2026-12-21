@@ -445,10 +445,14 @@ fn one_family(f: &Family, listing: &Listing, held: &Held, now: i64, today: &str,
             flags.insert(format!("{label}: {id} is already taken by another pair; {} / {} not added", k.ticker, p.slug));
             continue;
         }
+        // Whatever the family's rule, never later than the start of the day
+        // the figure comes out: a venue that moved its close into that day
+        // would otherwise carry the cutoff past the reveal.
         let stop = match f.stop {
-            Stop::Midnight => et_midnight(last_day).min(et_midnight(resolves)),
+            Stop::Midnight => et_midnight(last_day),
             Stop::HoursBeforeClose(h) => k.close_ts - h * 3600,
-        };
+        }
+        .min(et_midnight(resolves));
         if stop - now < MIN_LIFE_S {
             late.insert(format!("{} (entries stop {})", k.event_ticker, fmt_z(stop)));
             continue;
@@ -918,5 +922,61 @@ mod tests {
         // The Billboard window that has already closed is not carried.
         let p = planned(&pages(), &Held::default(), parse_z("2026-12-24T00:00:00Z").unwrap());
         assert!(find(&p, "xvus-bbw-26dec29-song-lastchristmas").roll.windows.is_empty());
+    }
+
+    /// A daily market opens the morning before its figure and Kalshi stops
+    /// trading it that night, before AAA publishes anything for the date.
+    /// The weekly families' "00:00 ET on the last trading day" would stop it
+    /// before it opened; it stops an hour before Kalshi does.
+    #[test]
+    fn a_daily_instance_trades_until_an_hour_before_kalshi_stops() {
+        // Both venues' listings of 2026-12-21, cut down to three markets.
+        let pages: crate::venues::Pages = serde_json::from_str(include_str!("../fixtures/listing-daily.json")).unwrap();
+        let p = planned(&pages, &Held::default(), parse_z("2026-12-21T13:05:00Z").unwrap());
+        let ids: Vec<&str> = p.add.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["xvus-dsld-26dec22-gt4p97", "xvus-gasd-26dec22-gt3p30", "xvus-gasd-26dec22-gt3p305"]);
+        assert_eq!(p.flagged, Vec::<String>::new());
+        let e = find(&p, "xvus-gasd-26dec22-gt3p305");
+        assert_eq!(legs(e), ("KXAAAGASD-26DEC22-3.3050", "aaagaspc-usgas-day-2026-12-22-gt3pt3050"));
+        // Kalshi stops at 23:59 ET on the 21st.
+        assert_eq!(fmt_z(e.roll.stop), "2026-12-22T03:59:00Z");
+        assert!(e.roll.windows.is_empty());
+        assert_eq!(arb_core::resolve::resolve_date(&e.id).map(|d| d.0), Some("2026-12-22"));
+        // Past its cutoff it is not added, whatever status the venue shows.
+        let p = planned(&pages, &Held::default(), parse_z("2026-12-22T13:05:00Z").unwrap());
+        assert_eq!(p.add.len(), 0);
+
+        // Were Kalshi to trade it into the day of the figure, the cutoff would
+        // still be the start of that day, before AAA publishes.
+        let mut moved: crate::venues::Pages = serde_json::from_str(include_str!("../fixtures/listing-daily.json")).unwrap();
+        for t in ["KXAAAGASD-26DEC22-3.3000", "KXAAAGASD-26DEC22-3.3050"] {
+            set_kalshi(&mut moved, t, "close_time", serde_json::json!("2026-12-22T15:00:00Z"));
+        }
+        let p = planned(&moved, &Held::default(), parse_z("2026-12-21T13:05:00Z").unwrap());
+        assert_eq!(fmt_z(find(&p, "xvus-gasd-26dec22-gt3p305").roll.stop), "2026-12-22T05:00:00Z");
+    }
+
+    /// Every Monday's price has a weekly and a daily market with the same rule
+    /// text, date and strike on both venues. A family reads only its own
+    /// Kalshi series and its own PM-US events, so each pairs within itself
+    /// and neither counts the other's markets as duplicates of its own.
+    #[test]
+    fn a_weekly_and_a_daily_market_for_one_date_are_two_pairs() {
+        // The daily fixture, moved to the weekly fixture's date and strike.
+        let daily = include_str!("../fixtures/listing-daily.json")
+            .replace("26DEC22", "26DEC21")
+            .replace("2026-12-22", "2026-12-21")
+            .replace("Dec 22, 2026", "Dec 21, 2026")
+            .replace("December 22, 2026", "December 21, 2026")
+            .replace("3.3000", "3.3400")
+            .replace("gt3pt3000", "gt3pt3400");
+        let daily: crate::venues::Pages = serde_json::from_str(&daily).unwrap();
+        let mut both = pages();
+        both.kalshi.extend(daily.kalshi);
+        both.pmus.get_mut("gas").unwrap().extend(daily.pmus["gas"].iter().cloned());
+        let p = planned(&both, &Held::default(), now());
+        assert_eq!(p.flagged, Vec::<String>::new());
+        assert_eq!(legs(find(&p, "xvus-gasw-26dec21-gt3p34")), ("KXAAAGASW-26DEC21-3.3400", "aaagaspc-usgas-week-2026-12-21-gt3pt3400"));
+        assert_eq!(legs(find(&p, "xvus-gasd-26dec21-gt3p34")), ("KXAAAGASD-26DEC21-3.3400", "aaagaspc-usgas-day-2026-12-21-gt3pt3400"));
     }
 }

@@ -20,7 +20,8 @@ Usage:
   python scripts/prune_settled_registry.py            # dry run: prints the plan
   python scripts/prune_settled_registry.py --write    # backs up, then writes
 
-Read-only against both venues' public market endpoints. The trader and the
+Read-only against both venues' market endpoints; the Kalshi reads are signed when
+the read-only key is on this machine. The trader and the
 recorder read the registry at startup only, so a write takes effect on restart.
 """
 
@@ -40,13 +41,39 @@ import yaml
 
 KALSHI = "https://api.elections.kalshi.com/trade-api/v2"
 PMUS = "https://gateway.polymarket.us/v1"
-ENTRY = re.compile(r"^- id: *(\S+)", re.M)
+# arb-roll writes its ids quoted, the hand passes write them bare.
+ENTRY = re.compile(r"^- id: *'?([^'\s]+)'?", re.M)
+
+
+def kalshi_signer():
+    """Signs a Kalshi read with the retired recorder's read-only key, if it is there.
+
+    Unsigned reads share one per-IP budget with everything else on this host and
+    the live recorder keeps it spent, so an unsigned run mostly answers 429. A
+    signed read draws on the key's own budget.
+    """
+    try:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+        from arbbot.record.kalshi import sign_headers
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        creds = Path.home() / ".arbbot-credentials"
+        key_id = (creds / "kalshi_recorder_api_key_id").read_text().strip()
+        key = load_pem_private_key((creds / "kalshi_recorder_private_key.pem").read_bytes(), None)
+    except (ImportError, OSError, ValueError):
+        return lambda path: {}
+    return lambda path: sign_headers(key_id, key, "GET", path)
+
+
+SIGN = kalshi_signer()
 
 
 def get(url):
     for attempt in range(4):
+        # Signed per attempt: the signature carries the time.
+        headers = SIGN(urllib.parse.urlsplit(url).path) if url.startswith(KALSHI) else {}
         try:
-            with urllib.request.urlopen(url, timeout=20) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=20) as r:
                 return 200, json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 429 and attempt < 3:
@@ -148,6 +175,8 @@ def main():
           f"kept, open lot {len(held)} | move {len(move)}")
     for i in held:
         print(f"  kept (open lot): {i}")
+    for i in sorted(move):
+        print(f"  move: {i}")
     if not move:
         return
 

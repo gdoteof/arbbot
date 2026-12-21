@@ -23,7 +23,7 @@
 #   pmus_strike_minus_kalshi   1 where PM-US asks "at least N" and Kalshi "above N-1"
 #   resolves_days_after_date   the day the figure is published, relative to {date}
 #   entries_stop               `midnight`: 00:00 ET on the day Kalshi stops trading;
-#                              `24h`: that long before Kalshi stops trading
+#                              `24h`, `1h`: that long before Kalshi stops trading
 #   windows                    earlier reveals that move the family without deciding it
 #
 # To revoke a rolled pair, set its registry verdict to `rejected` and leave the
@@ -143,6 +143,82 @@ families:
       - >-
         TIMING: Kalshi stops trading at 23:59 ET the day before the figure and PM-US trades on.
         config/exit-blackouts.roll.yaml stops entries from 00:00 ET that day.
+
+  # ---- AAA daily fuel prices: opens each morning for the next day ----
+  - stem: gasd
+    key: "gt{strike}"
+    kalshi:
+      series: KXAAAGASD
+      rules: >-
+        If average regular gas prices for United States are strictly greater than ${strike}
+        on {date} according to AAA, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: usgas-day-
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of regular gas is
+          greater than ${strike} for {date}. Outcome sourced from AAA. This market settles
+          based on the US national average gas prices published daily by AAA at
+          https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00
+          AM ET on that date, provided the price has been updated for that date. If the price
+          has not been updated at that time, the first price updated for that date will be
+          used. If the price for the specified date has not been published within 3 calendar
+          days (ET) of that date, this market will settle to No. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: 1h
+    why: AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET on the day the market opens
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - Same AAA national average regular price for the date in the id, same strike, strictly above on both.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is
+        not published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: the market opens the morning before the figure and Kalshi stops trading at
+        23:59 ET that night, so AAA publishes nothing for the date while it trades.
+        config/exit-blackouts.roll.yaml stops entries an hour before Kalshi stops.
+
+  - stem: dsld
+    key: "gt{strike}"
+    kalshi:
+      series: KXDIESELD
+      # The text says only "the Diesel Price", so the event must name AAA as its source.
+      source: https://gasprices.aaa.com/
+      rules: >-
+        If the Diesel Price on {date} is above ${strike}, then the market resolves to Yes.
+    pmus:
+      tag: gas
+      event_prefix: usdsl-day-
+      rules:
+        - >-
+          This market will settle to Yes if the US national average price of diesel is greater
+          than ${strike} for {date}. Outcome sourced from AAA. This market settles based on the
+          US national average diesel prices published daily by AAA at
+          https://gasprices.aaa.com/. Each date's price is used as published by AAA at 10:00
+          AM ET on that date, provided the price has been updated for that date. If the price
+          has not been updated at that time, the first price updated for that date will be
+          used. If the price for the specified date has not been published within 3 calendar
+          days (ET) of that date, this market will settle to No. For full rules, see:
+          https://polymarketexchange.com/files/product-terms/AAAGASPC.pdf.
+    entries_stop: 1h
+    why: AAA publishes the figure the next morning; Kalshi stops trading at 23:59 ET on the day the market opens
+    confidence: "0.94"
+    oracle_risk: low
+    read_on: "2026-12-21"
+    caveats:
+      - >-
+        Same AAA national average diesel price for the date in the id, same strike, strictly
+        above on both. Kalshi's text says 'the Diesel Price'; its event names AAA as the source.
+      - >-
+        RESIDUAL, off-path: PM-US reads AAA at 10:00 ET and settles No if the date's price is
+        not published within 3 days; Kalshi's text names no time of day.
+      - >-
+        TIMING: the market opens the morning before the figure and Kalshi stops trading at
+        23:59 ET that night, so AAA publishes nothing for the date while it trades.
+        config/exit-blackouts.roll.yaml stops entries an hour before Kalshi stops.
 
   # ---- Strait of Hormuz transit calls: opens Friday for the week after next ----
   - stem: hormuz
