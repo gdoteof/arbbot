@@ -1222,6 +1222,12 @@ impl RiskView {
         Some((w, nav * NAKED_LIMIT))
     }
 
+    /// The bankroll every fractional cap here is a fraction of, in dollars.
+    pub fn bankroll_usd(&self) -> f64 {
+        let book: f64 = self.exposure.lock().expect("exposure").by_rel.values().sum();
+        self.config_over_book(book).bankroll.parse::<f64>().unwrap_or(0.0)
+    }
+
     /// The per-event cap in dollars, for the stats line.
     pub fn event_cap_usd(&self) -> f64 {
         let book: f64 = self.exposure.lock().expect("exposure").by_rel.values().sum();

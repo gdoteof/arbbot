@@ -411,6 +411,7 @@ impl Engine {
                     if let (Some(rv), Some(mo)) = (self.cfg.risk.as_ref(), self.order_rel.get(oid))
                     {
                         rv.record_open(&mo.rel_id, mo.class, ob.qty() as f64);
+                        self.gap_filled.push((mo.rel_id.clone(), ob.qty()));
                         // ...and if the order RESTED, those contracts are no
                         // longer capital merely COMMITTED, so the reservation
                         // gives up exactly what filled. Counting it in both

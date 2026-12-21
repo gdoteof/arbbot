@@ -145,6 +145,9 @@ struct Args {
     /// marks, and so on the maker hurdle that follows it. `None` = no ceiling.
     /// `--min-apr` still floors the result (`engine::bar_in_force`).
     max_apr: Option<f64>,
+    /// The gap override, dollars of lock a contract ([`apply_gap`]). `None` =
+    /// off: the hurdle alone decides.
+    gap_floor: Option<f64>,
     /// The day the hold is measured FROM, `YYYY-MM-DD`. Defaults to today UTC,
     /// re-derived on every refresh; pin it to make a bench replay
     /// reproducible, because the hurdle shrinks as the resolve date nears.
@@ -295,6 +298,7 @@ fn default_args() -> Args {
         marks_out: None,
         min_apr: None, // float with utilization; see `apr_bar`
         max_apr: None,
+        gap_floor: None,
         apr_asof: None,
         toxgate: None,
         suppress: Vec::new(),
@@ -387,6 +391,11 @@ fn parse_args() -> Args {
             }
             "--max-apr" => {
                 a.max_apr = Some(it.next().expect("pct").parse().expect("float"))
+            }
+            "--gap-floor" => {
+                let f: f64 = it.next().expect("lock").parse().expect("float");
+                assert!(f > 0.0 && f < 1.0, "--gap-floor is dollars of lock a contract, e.g. 0.10");
+                a.gap_floor = Some(f);
             }
             "--apr-asof" => a.apr_asof = it.next(),
             "--toxgate" => a.toxgate = it.next(),
@@ -966,6 +975,59 @@ fn apply_apr(
     (bar, asof, undated)
 }
 
+/// What a lot admitted by the gap override must still pay, %/yr, if it is
+/// held to resolution and never sold back.
+pub(crate) const GAP_STUCK_APR: f64 = 20.0;
+/// The most contracts one relationship may hold and still be quoted by the gap
+/// override. A wide gap that never closes is also what a pair mapped to the
+/// wrong market looks like, and this is what one of those can cost.
+pub(crate) const GAP_MAX_CT: i64 = 100;
+/// The share of the bankroll that may sit in relationships the gap override
+/// applies to, so lots that are never sold back cannot crowd out the rest.
+pub(crate) const GAP_SLEEVE: f64 = 0.15;
+
+/// The sleeve is read in steps of this many contracts. It follows the marked
+/// bankroll, and a quote sized to the last contract of it would be pulled
+/// and re-placed, at the back of its queue, whenever a mark moved.
+pub(crate) const GAP_SLEEVE_STEP: i64 = 10;
+
+/// The contracts the gap override may still add on a pair that holds `held`,
+/// with `sleeve_left` of the sleeve unspent.
+pub(crate) fn gap_room(held: i64, sleeve_left: i64) -> i64 {
+    (GAP_MAX_CT - held).min(sleeve_left / GAP_SLEEVE_STEP * GAP_SLEEVE_STEP)
+}
+
+/// Install the gap override (`--gap-floor`) on every quoter it applies to.
+/// Runs after [`apply_apr`], which installs the hurdle it stands in for and
+/// clears the previous sizing.
+///
+/// The hurdle prices every fill as held to resolution, so beyond about a
+/// month it asks for a lock no ordinary dislocation reaches: 24c at 90 days,
+/// 38c at 180. Lots entered at 8c or more on such pairs were mostly sold back
+/// within a day (`Quoter::gap_margin`), so there a lock of `floor` is enough,
+/// provided the lot would still pay [`GAP_STUCK_APR`] if it never is.
+///
+/// Returns the contracts of sleeve left: [`GAP_SLEEVE`] of the bankroll, less
+/// what every relationship the override applies to already holds, however it
+/// was entered. No risk view is bench/replay, which has no book to bound.
+fn apply_gap(quoters: &mut [Quoter], floor: Option<f64>, risk: Option<&risk::RiskView>) -> i64 {
+    let Some(floor) = floor else { return 0 };
+    let mut cx = Cx::default();
+    let mut applies = Vec::new();
+    for (i, q) in quoters.iter().enumerate() {
+        if let Some(margin) = q.gap_margin(&mut cx, floor, GAP_STUCK_APR) {
+            let held = risk.map_or(0, |rv| rv.open_ct(&q.rel.id).ceil() as i64);
+            applies.push((i, margin, held));
+        }
+    }
+    let held: i64 = applies.iter().map(|a| a.2).sum();
+    let left = risk.map_or(i64::MAX, |rv| ((rv.bankroll_usd() * GAP_SLEEVE) as i64 - held).max(0));
+    for (i, margin, held) in applies {
+        quoters[i].set_gap(Some((margin, gap_room(held, left))));
+    }
+    left
+}
+
 /// The three quoter policies this binary knew how to build and never installed.
 ///
 /// `Quoter::new` hardcodes `apr_margin: None`, an empty `suppress` and
@@ -1004,6 +1066,15 @@ fn install_policy(args: &Args, quoters: &mut [Quoter], risk: Option<&risk::RiskV
     } else {
         eprintln!("[apr] maker hurdle OFF — quotes may lock as little as one tick");
     }
+    if let Some(floor) = args.gap_floor {
+        let left = apply_gap(quoters, Some(floor), risk);
+        eprintln!(
+            "[gap] ARMED: a lock of {floor}/ct that still pays {GAP_STUCK_APR}%/yr held to \
+             resolution stands in for the hurdle on {} relationship(s), {GAP_MAX_CT} ct a pair{}",
+            quoters.iter().filter(|q| q.gap().is_some()).count(),
+            if risk.is_some() { format!(", {left} ct of sleeve left") } else { String::new() }
+        );
+    }
 
     // `--suppress` is a STATIC operator declaration and nothing more. Python's
     // runner mutates this set as its maker-unwind rests and pulls exit asks
@@ -1026,6 +1097,7 @@ fn install_policy(args: &Args, quoters: &mut [Quoter], risk: Option<&risk::RiskV
     let apr = risk.is_some().then(|| engine::AprCfg {
         min_apr: args.min_apr,
         max_apr: args.max_apr,
+        gap_floor: args.gap_floor,
         asof: args.apr_asof.clone(),
     });
     let apr_installed = (bar, asof);
@@ -3598,7 +3670,8 @@ relationships:
 
     /// `--max-apr` reaches the engine's APR config beside `--min-apr`. The
     /// engine tests set the ceiling on `AprCfg` directly, so without this a
-    /// dropped field would leave the flag parsed and inert.
+    /// dropped field would leave the flag parsed and inert. `--gap-floor`
+    /// travels the same way.
     #[test]
     fn the_apr_ceiling_reaches_the_engine() {
         let d = scratch("ceiling");
@@ -3616,6 +3689,11 @@ relationships:
         let (mut quoters, _, _) = load_quoters(&a.registry, &[]);
         let apr = install_policy(&a, &mut quoters, Some(&rv)).apr.expect("a risk view refreshes");
         assert_eq!((apr.min_apr, apr.max_apr), (Some(50.0), Some(125.0)));
+        assert_eq!(apr.gap_floor, None, "the gap override is off unless asked for");
+
+        a.gap_floor = Some(0.10);
+        let apr = install_policy(&a, &mut quoters, Some(&rv)).apr.expect("a risk view refreshes");
+        assert_eq!(apr.gap_floor, Some(0.10));
     }
 
     /// bench/replay pins a decision digest against a fixed tape, and the
@@ -4228,5 +4306,104 @@ mod balance_poll_tests {
             serde_json::from_str(&std::fs::read_to_string(p).expect("read")).expect("json");
         assert_eq!(v2["started_at"].as_u64().expect("started_at"), first);
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod gap_override_tests {
+    use super::*;
+
+    /// Resolves 2027-05-04: 140 days from `ASOF`, where 125%/yr asks 32c.
+    const FAR: &str = "xvus-france-pres-27-jeanlucmelenchon";
+    const FAR2: &str = "xvus-france-pres-27-test";
+    /// Resolves 2026-12-31: 16 days from `ASOF`, where 125%/yr asks 5c.
+    const NEAR: &str = "xvus-fedcut-26-usfed-2026-cut";
+    const ASOF: &str = "2026-12-15";
+
+    fn quoters() -> Vec<Quoter> {
+        [FAR, FAR2, NEAR]
+            .iter()
+            .map(|id| {
+                Quoter::new(Rel {
+                    id: id.to_string(),
+                    rtype: RelType::CrossVenueEquivalent,
+                    tranche: "head".into(),
+                    legs: vec![
+                        RelLeg { venue: Venue::Kalshi, market_id: "K".into() },
+                        RelLeg { venue: Venue::PolymarketUs, market_id: "P".into() },
+                    ],
+                })
+            })
+            .collect()
+    }
+
+    fn rooms(quoters: &[Quoter]) -> Vec<Option<i64>> {
+        quoters.iter().map(|q| q.gap().map(|(_, room)| room)).collect()
+    }
+
+    /// A $980 bankroll: a sleeve of 147 contracts.
+    fn view(tag: &str) -> risk::RiskView {
+        let d = std::env::temp_dir().join(format!("arb-gap-{}-{tag}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("exec.yaml"), "bankroll_usd: 980\nper_class_cap: 0.35\n").unwrap();
+        risk::RiskView::load(
+            d.join("exec.yaml").to_str().unwrap(),
+            "/nonexistent/topics.yaml",
+            vec![
+                ("kalshi".to_string(), "1000".to_string()),
+                ("polymarket_us".to_string(), "1000".to_string()),
+            ],
+            HashMap::new(),
+        )
+    }
+
+    /// Off unless asked for. Asked for, it goes on the pairs the hurdle prices
+    /// out and leaves the near-dated one to the hurdle.
+    #[test]
+    fn the_gap_override_goes_on_the_pairs_the_hurdle_asks_more_of() {
+        let mut q = quoters();
+        apply_apr(&mut q, Some(125.0), Some(ASOF), None);
+        assert_eq!(apply_gap(&mut q, None, None), 0);
+        assert_eq!(rooms(&q), [None, None, None]);
+
+        apply_gap(&mut q, Some(0.10), None);
+        assert_eq!(rooms(&q), [Some(GAP_MAX_CT), Some(GAP_MAX_CT), None]);
+        assert_eq!(q[0].gap().unwrap().0.to_standard_notation_string(), "0.1");
+
+        apply_apr(&mut q, Some(125.0), Some(ASOF), None);
+        assert_eq!(rooms(&q), [None, None, None], "a new hurdle is sized again");
+    }
+
+    /// What a pair already holds comes out of its own room and out of the
+    /// sleeve every such pair shares. What a near-dated pair holds does not.
+    #[test]
+    fn what_a_pair_holds_comes_out_of_its_room_and_out_of_the_sleeve() {
+        let rv = view("sleeve");
+        assert_eq!(rv.bankroll_usd(), 980.0);
+        let mut q = quoters();
+        apply_apr(&mut q, Some(125.0), Some(ASOF), Some(&rv));
+        rv.record_open(FAR, "cross-venue-equivalent", 30.0);
+        rv.record_open(NEAR, "cross-venue-equivalent", 200.0);
+        assert_eq!(apply_gap(&mut q, Some(0.10), Some(&rv)), 147 - 30);
+        assert_eq!(rooms(&q), [Some(70), Some(100), None]);
+
+        rv.record_open(FAR2, "cross-venue-equivalent", 100.0);
+        assert_eq!(apply_gap(&mut q, Some(0.10), Some(&rv)), 17);
+        assert_eq!(rooms(&q), [Some(10), None, None], "a full pair, and 17 of sleeve for the other");
+
+        rv.record_open(FAR, "cross-venue-equivalent", 8.0);
+        assert_eq!(apply_gap(&mut q, Some(0.10), Some(&rv)), 9);
+        assert_eq!(rooms(&q), [None, None, None], "less than a step of sleeve");
+    }
+
+    /// The sleeve is read in tens, so a mark that moves the bankroll a few
+    /// dollars does not resize every quote sized to it.
+    #[test]
+    fn the_sleeve_is_read_in_steps() {
+        assert_eq!(gap_room(0, 57), 50);
+        assert_eq!(gap_room(0, 50), 50);
+        assert_eq!(gap_room(0, 49), 40);
+        assert_eq!(gap_room(70, 57), 30, "the pair's own room is exact");
+        assert_eq!(gap_room(0, i64::MAX), GAP_MAX_CT);
     }
 }

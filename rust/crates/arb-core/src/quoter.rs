@@ -300,6 +300,13 @@ pub struct Quoter {
     /// the APR hurdle is disabled — exact original behavior (subtracting the
     /// Python Decimal(0) is a numeric no-op through quantize_cent).
     apr_margin: Option<D>,
+    /// The hold `set_apr` was last given, so the gap override prices the same
+    /// one.
+    resolve_years: Option<f64>,
+    /// The gap override (`set_gap`): the lock a quote may carry where it
+    /// falls short of `apr_margin`, and the most contracts this pair's quotes
+    /// may rest between them while one of them is such a quote.
+    gap: Option<(D, i64)>,
     /// (market_id, side) pairs another subsystem owns (maker-unwind exit
     /// asks) — `target` returns None so any entry quote cancels, none rests.
     suppress: HashSet<(String, BookSide)>,
@@ -336,6 +343,8 @@ impl Quoter {
             clip: 5,
             min_requote_s: 15.0,
             apr_margin: None, // hurdle off
+            resolve_years: None,
+            gap: None,
             suppress: HashSet::new(),
             toxgate: None,
             risk: None,
@@ -351,6 +360,10 @@ impl Quoter {
     /// shortest-repr with ".0" on integral values), so parse THAT string.
     pub fn set_apr(&mut self, cx: &mut Cx, min_apr: f64, resolve_years: Option<f64>) {
         self.apr_margin = None;
+        // The override is sized against one hurdle on one day, so a new
+        // hurdle clears it and whoever installed it sizes it again.
+        self.gap = None;
+        self.resolve_years = resolve_years;
         if min_apr <= 0.0 {
             return;
         }
@@ -358,7 +371,13 @@ impl Quoter {
         if yrs == 0.0 {
             return; // Python: `not self.resolve_years`
         }
-        let apr_s = serde_json::to_string(&min_apr).expect("f64 json");
+        self.apr_margin = Some(Self::margin_for(cx, min_apr, yrs));
+    }
+
+    /// The lock per contract that annualizes to `apr` %/yr over `yrs`: the
+    /// `a/(1+a)` of `set_apr`.
+    fn margin_for(cx: &mut Cx, apr: f64, yrs: f64) -> D {
+        let apr_s = serde_json::to_string(&apr).expect("f64 json");
         let yrs_s = serde_json::to_string(&yrs).expect("f64 json");
         let apr = cx.parse_exact(&apr_s);
         let yrs_d = cx.parse_exact(&yrs_s);
@@ -368,7 +387,152 @@ impl Quoter {
         let one = cx.one;
         let denom = cx.add(one, a);
         let m = cx.div(a, denom);
-        self.apr_margin = Some(cx.quantize_4dp(m));
+        cx.quantize_4dp(m)
+    }
+
+    /// The lock the gap override asks of this pair: `floor` dollars a
+    /// contract, or what `stuck_apr` %/yr held to resolution needs when that
+    /// is more. `None` when the override does not apply here: there is no
+    /// hurdle or no resolve date, or the hurdle already asks no more.
+    ///
+    /// The hurdle prices a fill as held to resolution, which is the wrong
+    /// hold for a wide gap: lots entered at 8c or more a contract on pairs
+    /// more than a month out were mostly sold back within a day, whatever
+    /// their resolve date. `stuck_apr` is what the lot still pays if it is
+    /// never sold back.
+    pub fn gap_margin(&self, cx: &mut Cx, floor: f64, stuck_apr: f64) -> Option<D> {
+        let hurdle = self.apr_margin?;
+        let yrs = self.resolve_years?;
+        let floor = cx.parse_exact(&serde_json::to_string(&floor).expect("f64 json"));
+        let stuck = Self::margin_for(cx, stuck_apr, yrs);
+        let gap = if cx.cmp(stuck, floor) == Ordering::Greater { stuck } else { floor };
+        (cx.cmp(gap, hurdle) == Ordering::Less).then_some(gap)
+    }
+
+    /// Install the gap override, or clear it with `None`. While it is
+    /// installed a quote the APR hurdle refuses may still rest, if it locks
+    /// `margin` and fits in what is left of `room` contracts once this
+    /// pair's other quotes are counted (`gap_for`). A quote the hurdle admits
+    /// is priced and sized as it is without the override. Room for less than
+    /// [`MIN_CLIP`] installs nothing.
+    pub fn set_gap(&mut self, gap: Option<(D, i64)>) {
+        self.gap = gap.filter(|&(_, room)| room >= MIN_CLIP);
+    }
+
+    /// The installed gap override: its lock and the room it has left.
+    pub fn gap(&self) -> Option<(D, i64)> {
+        self.gap
+    }
+
+    /// Contracts this pair's quotes rest, every side together.
+    pub fn resting_ct(&self) -> i64 {
+        self.resting.values().map(|q| q.count).sum()
+    }
+
+    /// The gap override's lock, and how much of its room is left for the
+    /// quote at `key`: the room less what this pair's other quotes rest,
+    /// however they were priced. Two sides of one pair can price off the same
+    /// gap, and between them they rest no more than the one room.
+    fn gap_for(&self, key: (usize, BookSide)) -> Option<(D, i64)> {
+        let (margin, room) = self.gap?;
+        let others: i64 =
+            self.resting.iter().filter(|(k, _)| **k != key).map(|(_, q)| q.count).sum();
+        Some((margin, room - others))
+    }
+
+    /// Cancel each resting quote these books no longer admit
+    /// (`rests_safely`). `on_book` gives the same answer on the pair's next
+    /// event; this is for when the gap override's room has just shrunk, which
+    /// is not a book event and on a quiet pair may be hours from one.
+    pub fn pull_past_room(
+        &mut self,
+        cx: &mut Cx,
+        fees: &FeeSchedule,
+        books: &BookBuilder,
+        now: f64,
+        intents: &mut Vec<Intent>,
+    ) {
+        let mut keys: Vec<_> = self.resting.keys().copied().collect();
+        keys.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.as_str().cmp(b.1.as_str())));
+        // One at a time: a quote that goes leaves its room to the next.
+        for key in keys {
+            let safe = self.resting.get(&key).is_some_and(|q| self.rests_safely(cx, fees, books, key, q));
+            if !safe {
+                self.cancel_keys(vec![key], cx, now, intents);
+            }
+        }
+    }
+
+    /// The price for a side, with the clip and the lock it was priced at: the
+    /// APR hurdle's at `clip`, or failing that the gap override's at no more
+    /// than its room.
+    fn priced(
+        &self,
+        cx: &mut Cx,
+        fees: &FeeSchedule,
+        books: &BookBuilder,
+        i: usize,
+        side: BookSide,
+        clip: i64,
+    ) -> Option<(D, i64, Option<D>)> {
+        let hurdle = self.apr_margin;
+        let Some((gap, room)) = self.gap_for((i, side)).filter(|&(_, room)| room >= MIN_CLIP) else {
+            return self.target(cx, fees, books, i, side, clip, hurdle).map(|t| (t, clip, hurdle));
+        };
+        // The override's lock is the smaller of the two, so a side it refuses
+        // at this clip the hurdle refuses as well. Asked first, a pair with no
+        // gap to speak of is still priced once.
+        let loose = self.target(cx, fees, books, i, side, clip, Some(gap))?;
+        if let Some(t) = self.target(cx, fees, books, i, side, clip, hurdle) {
+            return Some((t, clip, hurdle));
+        }
+        if clip <= room {
+            return Some((loose, clip, Some(gap)));
+        }
+        self.target(cx, fees, books, i, side, room, Some(gap)).map(|t| (t, room, Some(gap)))
+    }
+
+    /// Whether the quote resting at `key` still locks what it must on these
+    /// books: the hurdle's lock, or the gap override's for a quote that fits
+    /// the room it has left.
+    fn rests_safely(
+        &self,
+        cx: &mut Cx,
+        fees: &FeeSchedule,
+        books: &BookBuilder,
+        key: (usize, BookSide),
+        curq: &RestingQuote,
+    ) -> bool {
+        let (i, side) = key;
+        let leg_market = &self.rel.legs[i].market_id;
+        let metas = |_: &crate::scan::RelLeg| default_meta(&mut Cx::default());
+        let size = cx.from_i64(curq.count);
+        let bid_limit = if self.price_grids.contains_key(leg_market) { maker_quote_limit } else { maker_quote };
+        let ask_limit = if self.price_grids.contains_key(leg_market) { maker_ask_quote_limit } else { maker_ask_quote };
+        let limit = match side {
+            BookSide::Bid => bid_limit(cx, fees, &self.rel, i, books, &metas, size),
+            BookSide::Ask => ask_limit(cx, fees, &self.rel, i, books, &metas, size),
+        };
+        let gap = self.gap_for(key).filter(|&(_, room)| curq.count <= room);
+        limit.is_some_and(|l| {
+            Self::locks(cx, side, curq.price, l, self.apr_margin)
+                || gap.is_some_and(|(m, _)| Self::locks(cx, side, curq.price, l, Some(m)))
+        })
+    }
+
+    /// Whether `price` on `side` leaves `margin` of lock inside `limit`, the
+    /// price at which the hedge only breaks even.
+    fn locks(cx: &mut Cx, side: BookSide, price: D, limit: D, margin: Option<D>) -> bool {
+        match side {
+            BookSide::Bid => {
+                let p = margin.map_or(limit, |m| cx.sub(limit, m));
+                cx.cmp(price, p) != Ordering::Greater
+            }
+            BookSide::Ask => {
+                let p = margin.map_or(limit, |m| cx.add(limit, m));
+                cx.cmp(price, p) != Ordering::Less
+            }
+        }
     }
 
     pub fn set_suppress(&mut self, pairs: HashSet<(String, BookSide)>) {
@@ -514,6 +678,7 @@ impl Quoter {
         false
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn target(
         &self,
         cx: &mut Cx,
@@ -522,6 +687,7 @@ impl Quoter {
         i: usize,
         side: BookSide,
         clip: i64,
+        margin: Option<D>,
     ) -> Option<D> {
         let leg = &self.rel.legs[i];
         if self.suppress.contains(&(leg.market_id.clone(), side)) {
@@ -550,7 +716,7 @@ impl Quoter {
         if side == BookSide::Bid {
             let quote = if self.price_grids.contains_key(&leg.market_id) { maker_quote_limit } else { maker_quote };
             let mut p_max = quote(cx, fees, &self.rel, i, books, &metas, clip)?;
-            if let Some(m) = self.apr_margin {
+            if let Some(m) = margin {
                 p_max = cx.sub(p_max, m); // fill must annualize >= min_apr
             }
             let comp = match comp {
@@ -586,7 +752,7 @@ impl Quoter {
         } else {
             let quote = if self.price_grids.contains_key(&leg.market_id) { maker_ask_quote_limit } else { maker_ask_quote };
             let mut p_min = quote(cx, fees, &self.rel, i, books, &metas, clip)?;
-            if let Some(m) = self.apr_margin {
+            if let Some(m) = margin {
                 p_min = cx.add(p_min, m); // fill must annualize >= min_apr
             }
             let comp = match comp {
@@ -927,7 +1093,12 @@ impl Quoter {
                     Some(_) => None,
                     None => self.hedge_clip(cx, books, i, side),
                 };
-                let mut target = clip.and_then(|c| self.target(cx, fees, books, i, side, c));
+                let priced = clip.and_then(|c| self.priced(cx, fees, books, i, side, c));
+                let (clip, margin) = match priced {
+                    Some((_, c, m)) => (Some(c), m),
+                    None => (clip, self.apr_margin),
+                };
+                let mut target = priced.map(|(t, _, _)| t);
                 // RESTING MORE THAN THE HEDGE CAN NOW ABSORB is a legging
                 // exposure, not a stale size, so it is cancelled PROMPTLY —
                 // the same answer the old binary gate gave when the touch fell
@@ -960,21 +1131,7 @@ impl Quoter {
                 // Pull an order that no longer clears its hedge/APR limit before
                 // either the requote throttle or a replacement's risk refusal.
                 if let Some(curq) = self.resting.get(&key) {
-                    let metas = |_: &crate::scan::RelLeg| default_meta(&mut Cx::default());
-                    let size = cx.from_i64(curq.count);
-                    let bid_limit = if self.price_grids.contains_key(&leg_market) { maker_quote_limit } else { maker_quote };
-                    let ask_limit = if self.price_grids.contains_key(&leg_market) { maker_ask_quote_limit } else { maker_ask_quote };
-                    let limit = match side {
-                        BookSide::Bid => bid_limit(cx, fees, &self.rel, i, books, &metas, size)
-                            .map(|p| self.apr_margin.map_or(p, |m| cx.sub(p, m))),
-                        BookSide::Ask => ask_limit(cx, fees, &self.rel, i, books, &metas, size)
-                            .map(|p| self.apr_margin.map_or(p, |m| cx.add(p, m))),
-                    };
-                    let safe = limit.is_some_and(|p| match side {
-                        BookSide::Bid => cx.cmp(curq.price, p) != Ordering::Greater,
-                        BookSide::Ask => cx.cmp(curq.price, p) != Ordering::Less,
-                    });
-                    if !safe {
+                    if !self.rests_safely(cx, fees, books, key, curq) {
                         target = None;
                     }
                 }
@@ -1164,7 +1321,7 @@ impl Quoter {
                             let smaller = room.min(clip);
                             if smaller >= MIN_CLIP && smaller < clip {
                                 if let Some(t) =
-                                    self.target(cx, fees, books, i, side, smaller)
+                                    self.target(cx, fees, books, i, side, smaller, margin)
                                 {
                                     let v2 = gate.check(
                                         &self.rel,
@@ -2800,7 +2957,7 @@ mod queue_priority_tests {
     }
 
     fn bid_target(q: &Quoter, cx: &mut Cx, fees: &FeeSchedule, bb: &BookBuilder) -> String {
-        let t = q.target(cx, fees, bb, 1, BookSide::Bid, 5).expect("a bid target");
+        let t = q.target(cx, fees, bb, 1, BookSide::Bid, 5, q.apr_margin).expect("a bid target");
         Quoter::px(cx, t)
     }
 
@@ -2930,7 +3087,7 @@ mod queue_priority_tests {
     }
 
     fn ask_target(q: &Quoter, cx: &mut Cx, fees: &FeeSchedule, bb: &BookBuilder) -> String {
-        let t = q.target(cx, fees, bb, 1, BookSide::Ask, 5).expect("an ask target");
+        let t = q.target(cx, fees, bb, 1, BookSide::Ask, 5, q.apr_margin).expect("an ask target");
         Quoter::px(cx, t)
     }
 
@@ -3220,5 +3377,286 @@ mod queue_priority_tests {
         let n = rests(&q, BookSide::Bid);
         assert!(!q.on_fill("m-not-ours", n, 120.0));
         assert_eq!(rests(&q, BookSide::Bid), n);
+    }
+}
+
+#[cfg(test)]
+mod gap_override_tests {
+    use super::tests_support::{cancel_on, fixture, lvl, place_on, pm_bid};
+    use super::*;
+
+    /// The hurdle the live engine runs, on a pair six months out: it asks
+    /// 38c of lock a contract.
+    fn six_months_out() -> (Cx, FeeSchedule, BookBuilder, Quoter) {
+        let (mut cx, fees, bb, mut q) = fixture();
+        q.set_apr(&mut cx, 125.0, Some(0.5));
+        (cx, fees, bb, q)
+    }
+
+    fn lock(q: &Quoter, cx: &mut Cx, floor: f64) -> Option<String> {
+        q.gap_margin(cx, floor, 20.0).map(|m| m.to_standard_notation_string())
+    }
+
+    /// The floor out to where 20%/yr held to resolution needs more than the
+    /// floor, then that. And nothing at all where the hurdle is already the
+    /// looser of the two, or where there is no hurdle to stand in for.
+    #[test]
+    fn the_gap_lock_is_the_floor_or_what_the_stuck_yield_needs() {
+        let (mut cx, _, _, mut q) = six_months_out();
+        assert_eq!(lock(&q, &mut cx, 0.10).as_deref(), Some("0.1"));
+        q.set_apr(&mut cx, 125.0, Some(1.0));
+        assert_eq!(lock(&q, &mut cx, 0.10).as_deref(), Some("0.1667"), "0.2/1.2");
+        q.set_apr(&mut cx, 125.0, Some(2.0));
+        assert_eq!(lock(&q, &mut cx, 0.10).as_deref(), Some("0.2857"), "0.4/1.4");
+
+        q.set_apr(&mut cx, 125.0, Some(30.0 / 365.25));
+        assert_eq!(lock(&q, &mut cx, 0.10), None, "at 30 days the hurdle asks 9.3c");
+        q.set_apr(&mut cx, 125.0, Some(0.5));
+        assert_eq!(lock(&q, &mut cx, 0.50), None, "a floor over the hurdle's 38c");
+        q.set_apr(&mut cx, 0.0, Some(0.5));
+        assert_eq!(lock(&q, &mut cx, 0.10), None, "no hurdle");
+        q.set_apr(&mut cx, 125.0, None);
+        assert_eq!(lock(&q, &mut cx, 0.10), None, "no resolve date");
+    }
+
+    /// THE CHANGE. Kalshi bids 0.60 and PM-US bids 0.40: a bid one tick over
+    /// it locks about 17c. The hurdle wants 38c of a pair six months out and
+    /// rests nothing; the override wants 10c and rests it, at no more than
+    /// its room.
+    #[test]
+    fn the_gap_override_rests_a_wide_gap_the_hurdle_refuses() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        pm_bid(&mut bb, "0.40", 2, 2_000_000_000);
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert!(place_on(&intents, "P").is_none(), "17c is not 125%/yr over six months");
+
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).expect("the hurdle asks more than 10c");
+        q.set_gap(Some((gap, 40)));
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        let p = place_on(&intents, "P").expect("17c clears a 10c floor");
+        assert_eq!((p.side, p.price.as_str(), p.count), (BookSide::Bid, "0.41", 40));
+
+        // And it stays: the next event neither pulls nor moves it.
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 102.0, &mut oid, &mut intents);
+        assert!(intents.is_empty(), "{intents:?}");
+    }
+
+    /// A quote the hurdle admits is not the override's to size. A bid over
+    /// 0.15 locks about 42c, which is 125%/yr over six months, and it rests
+    /// the whole clip against an override with room for 10.
+    #[test]
+    fn a_quote_the_hurdle_admits_is_not_sized_by_the_override() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        pm_bid(&mut bb, "0.15", 2, 2_000_000_000);
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 10)));
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        let p = place_on(&intents, "P").expect("42c clears the hurdle");
+        assert_eq!((p.price.as_str(), p.count), ("0.16", 83));
+
+        // ...and it is left alone for as long as the hurdle admits it.
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        assert!(intents.is_empty(), "{intents:?}");
+
+        // The hedge moves 10c away: the same bid now locks about 32c, which
+        // only the override admits, and 83 is more than it has room for.
+        bb.apply_snapshot(Venue::Kalshi, "K", vec![lvl("0.50", "500")],
+            vec![lvl("0.99", "1")], 3, 3_000_000_000, None);
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 102.0, &mut oid, &mut intents);
+        assert!(cancel_on(&intents, "P").is_some(), "{intents:?}");
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 130.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.count), Some(10));
+    }
+
+    /// The floor is a floor: a bid over 0.52 would lock about 5c.
+    #[test]
+    fn a_gap_under_the_floor_is_still_refused() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        pm_bid(&mut bb, "0.52", 2, 2_000_000_000);
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 40)));
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert!(place_on(&intents, "P").is_none(), "{intents:?}");
+    }
+
+    /// Asks are priced by it too. Kalshi offers 0.40 and PM-US 0.70: an offer
+    /// one tick under it locks about 27c, short of the hurdle's 38c.
+    #[test]
+    fn the_gap_override_prices_an_ask_too() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        bb.apply_snapshot(Venue::Kalshi, "K", vec![lvl("0.01", "500")],
+            vec![lvl("0.40", "500")], 2, 2, None);
+        bb.apply_snapshot(Venue::PolymarketUs, "P", vec![lvl("0.01", "500")],
+            vec![lvl("0.70", "500")], 2, 2, None);
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert!(place_on(&intents, "P").is_none(), "{intents:?}");
+
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 40)));
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        let p = place_on(&intents, "P").expect("27c clears a 10c floor");
+        assert_eq!((p.side, p.price.as_str(), p.count), (BookSide::Ask, "0.69", 40));
+    }
+
+    /// Two sides of one pair price off the same gap: Kalshi 0.60 bid, 0.80
+    /// offered, PM-US 0.30 bid, 0.45 offered, so an offer under Kalshi's and
+    /// a bid over PM-US's both lock about 30c. Between them they rest the
+    /// override's room and no more: 60 against the PM-US offer's 60, and the
+    /// 40 that leaves.
+    #[test]
+    fn a_pairs_quotes_share_the_overrides_room() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        bb.apply_snapshot(Venue::Kalshi, "K", vec![lvl("0.60", "500")],
+            vec![lvl("0.80", "500")], 2, 2, None);
+        bb.apply_snapshot(Venue::PolymarketUs, "P", vec![lvl("0.30", "500")],
+            vec![lvl("0.45", "60")], 2, 2, None);
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 100)));
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        let k = place_on(&intents, "K").expect("an offer under Kalshi's");
+        let p = place_on(&intents, "P").expect("a bid over PM-US's");
+        assert_eq!((k.side, k.count), (BookSide::Ask, 60));
+        assert_eq!((p.side, p.count), (BookSide::Bid, 40));
+        assert_eq!(q.resting_ct(), 100);
+
+        // And both stay: neither crowds the other out on the next event.
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        assert!(intents.is_empty(), "{intents:?}");
+    }
+
+    /// When the first side takes the whole room, the second rests nothing:
+    /// not a remainder of nought.
+    #[test]
+    fn a_side_with_no_room_left_rests_nothing() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        bb.apply_snapshot(Venue::Kalshi, "K", vec![lvl("0.60", "500")],
+            vec![lvl("0.80", "500")], 2, 2, None);
+        bb.apply_snapshot(Venue::PolymarketUs, "P", vec![lvl("0.30", "500")],
+            vec![lvl("0.45", "500")], 2, 2, None);
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 60)));
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "K").map(|p| p.count), Some(60));
+        assert!(place_on(&intents, "P").is_none(), "{intents:?}");
+    }
+
+    /// `pull_past_room` is the same rule without waiting for a book event.
+    /// It takes off a quote only the override priced once that is more than
+    /// the room left, and leaves one the hurdle admits however little room
+    /// there is.
+    #[test]
+    fn pull_past_room_takes_off_only_what_the_override_priced() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 100)));
+        pm_bid(&mut bb, "0.40", 2, 2_000_000_000);
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.count), Some(83), "17c, the override's");
+
+        let mut intents = Vec::new();
+        q.pull_past_room(&mut cx, &fees, &bb, 101.0, &mut intents);
+        assert!(intents.is_empty(), "83 fits a room of 100: {intents:?}");
+        q.set_gap(Some((gap, 50)));
+        q.pull_past_room(&mut cx, &fees, &bb, 101.0, &mut intents);
+        assert!(cancel_on(&intents, "P").is_some(), "83 against room for 50: {intents:?}");
+
+        // The same quote at 42c is the hurdle's, and stays with no room at all.
+        pm_bid(&mut bb, "0.15", 3, 3_000_000_000);
+        q.set_gap(Some((gap, 100)));
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 130.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.count), Some(83));
+        q.set_gap(None);
+        let mut intents = Vec::new();
+        q.pull_past_room(&mut cx, &fees, &bb, 131.0, &mut intents);
+        assert!(intents.is_empty(), "{intents:?}");
+    }
+
+    /// Two years out the floor is not enough: 20%/yr held to resolution needs
+    /// 29c. A 17c gap rests nothing, and a 32c one does.
+    #[test]
+    fn far_enough_out_the_stuck_yield_asks_more_than_the_floor() {
+        let (mut cx, fees, mut bb, mut q) = fixture();
+        q.set_apr(&mut cx, 125.0, Some(2.0));
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 40)));
+        pm_bid(&mut bb, "0.40", 2, 2_000_000_000);
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert!(place_on(&intents, "P").is_none(), "17c: {intents:?}");
+
+        pm_bid(&mut bb, "0.25", 3, 3_000_000_000);
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.count), Some(40), "32c: {intents:?}");
+    }
+
+    /// The override is left less room than a quote it priced rests. The quote
+    /// comes off on the next event, inside the requote throttle, and the side
+    /// comes back at what fits.
+    #[test]
+    fn a_quote_resting_more_than_the_room_left_comes_off_promptly() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        pm_bid(&mut bb, "0.40", 2, 2_000_000_000);
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 40)));
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.count), Some(40));
+
+        q.set_gap(Some((gap, 10)));
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        assert!(cancel_on(&intents, "P").is_some(), "40 resting against room for 10: {intents:?}");
+        assert!(place_on(&intents, "P").is_none(), "{intents:?}");
+
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 130.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.count), Some(10));
+    }
+
+    /// A new hurdle clears the override, and a quote that only the override
+    /// priced does not outlive it.
+    #[test]
+    fn a_new_hurdle_clears_the_override_and_pulls_what_it_priced() {
+        let (mut cx, fees, mut bb, mut q) = six_months_out();
+        pm_bid(&mut bb, "0.40", 2, 2_000_000_000);
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, 40)));
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        q.on_book(&mut cx, &fees, &bb, 100.0, &mut oid, &mut intents);
+        assert!(place_on(&intents, "P").is_some());
+
+        q.set_apr(&mut cx, 125.0, Some(0.5));
+        assert!(q.gap().is_none());
+        let mut intents = Vec::new();
+        q.on_book(&mut cx, &fees, &bb, 101.0, &mut oid, &mut intents);
+        assert!(cancel_on(&intents, "P").is_some(), "{intents:?}");
+    }
+
+    /// Under [`MIN_CLIP`] the hedge could not be sized, so there is nothing
+    /// to install.
+    #[test]
+    fn room_for_less_than_a_min_clip_installs_nothing() {
+        let (mut cx, _, _, mut q) = six_months_out();
+        let gap = q.gap_margin(&mut cx, 0.10, 20.0).unwrap();
+        q.set_gap(Some((gap, MIN_CLIP - 1)));
+        assert!(q.gap().is_none());
+        q.set_gap(Some((gap, MIN_CLIP)));
+        assert_eq!(q.gap().map(|(_, room)| room), Some(MIN_CLIP));
     }
 }

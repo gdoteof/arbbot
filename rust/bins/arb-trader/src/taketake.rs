@@ -408,13 +408,19 @@ pub fn pairing_pays(rel: &Rel) -> bool {
     feasible_min_payoff(rel.rtype, &sides) >= 1
 }
 
-/// Test one relationship against the live books. Pure: no I/O, no clock — the
-/// caller supplies `today_iso`, the bar and the hedge's slip budget, which is
-/// what makes this replayable through the WAL harness.
-///
-/// PRECONDITION: `pairing_pays(rel)`. Everything below reads the two legs as
-/// two spellings of one claim, which is what that answers, and it is answered
-/// once at load rather than per book event.
+/// The gap override as take-take applies it (`--gap-floor`, `crate::apply_gap`):
+/// a crossing under the bar still fires when it nets at least `floor` dollars
+/// a contract and would pay `stuck_apr` %/yr if held to resolution, for no
+/// more than `room` contracts.
+#[derive(Clone, Copy, Debug)]
+pub struct Gap {
+    pub floor: f64,
+    pub stuck_apr: f64,
+    pub room: i64,
+}
+
+/// [`detect_gap`] with no gap override: the bar alone.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn detect(
     cx: &mut Cx,
@@ -426,6 +432,29 @@ pub fn detect(
     open_ct: i64,
     max_clip: i64,
     max_slip: &str,
+) -> Result<Candidate, Skip> {
+    detect_gap(cx, rel, books, today_iso, bar_apr, max_ct_per_rel, open_ct, max_clip, max_slip, None)
+}
+
+/// Test one relationship against the live books. Pure: no I/O, no clock — the
+/// caller supplies `today_iso`, the bar and the hedge's slip budget, which is
+/// what makes this replayable through the WAL harness.
+///
+/// PRECONDITION: `pairing_pays(rel)`. Everything below reads the two legs as
+/// two spellings of one claim, which is what that answers, and it is answered
+/// once at load rather than per book event.
+#[allow(clippy::too_many_arguments)]
+pub fn detect_gap(
+    cx: &mut Cx,
+    rel: &Rel,
+    books: &BookBuilder,
+    today_iso: &str,
+    bar_apr: f64,
+    max_ct_per_rel: i64,
+    open_ct: i64,
+    max_clip: i64,
+    max_slip: &str,
+    gap: Option<Gap>,
 ) -> Result<Candidate, Skip> {
     let (Some(kt), Some(ps)) = (leg_market(rel, Venue::Kalshi), leg_market(rel, Venue::PolymarketUs))
     else {
@@ -567,7 +596,23 @@ pub fn detect(
     }
     let apr = net_f / cost_f / yrs * 100.0;
     if apr < bar_apr {
-        return Err(Skip::BelowBar { apr, bar: bar_apr });
+        let below = Skip::BelowBar { apr, bar: bar_apr };
+        let Some(g) = gap.filter(|g| g.room >= 1) else { return Err(below) };
+        let admits = |net: f64, apr: f64| net >= g.floor && apr >= g.stuck_apr;
+        if size > g.room {
+            // The fee per contract moves with the clip, so the smaller one is
+            // priced from the top. It cannot come back here: `size` is then
+            // at most `g.room`. Whatever comes back is the override's doing,
+            // so it answers to the override even if at that size it clears
+            // the bar.
+            let c = detect_gap(
+                cx, rel, books, today_iso, bar_apr, max_ct_per_rel, open_ct, g.room, max_slip, gap,
+            )?;
+            return if admits(c.net.parse().unwrap_or(0.0), c.apr) { Ok(c) } else { Err(below) };
+        }
+        if !admits(net_f, apr) {
+            return Err(below);
+        }
     }
 
     Ok(Candidate {
@@ -771,6 +816,64 @@ mod tests {
             }
             other => panic!("expected BelowBar, got {other:?}"),
         }
+    }
+
+    /// THE GAP OVERRIDE. Kalshi offers 0.30 and PM-US bids 0.50 on a pair
+    /// nine months out: 20c of edge, 16.8c net, 27%/yr held to resolution.
+    /// The live 125%/yr bar refuses it, and the override fires it.
+    #[test]
+    fn a_wide_crossing_under_the_bar_fires_on_the_gap_override() {
+        let mut cx = Cx::default();
+        let r = rel("xvus-france-pres-27-jeanlucmelenchon");
+        let b = books("0.25", "0.30", "50", "0.50", "50", "0.55");
+        let at = |cx: &mut Cx, gap| detect_gap(cx, &r, &b, "2026-07-28", 125.0, 300, 0, 100, "0.01", gap);
+        assert!(matches!(at(&mut cx, None), Err(Skip::BelowBar { .. })));
+
+        let gap = Gap { floor: 0.10, stuck_apr: 20.0, room: 100 };
+        let got = at(&mut cx, Some(gap)).expect("16.8c net clears a 10c floor");
+        assert_eq!(got.size, 50, "the touch, as under the bar");
+        assert_eq!(got.net, "0.167900");
+        assert!((got.apr - 27.4).abs() < 0.1, "got {}", got.apr);
+
+        // ...for no more than the room it has left,
+        let got = at(&mut cx, Some(Gap { room: 12, ..gap })).unwrap();
+        assert_eq!(got.size, 12);
+        // and not at all without any,
+        assert!(matches!(at(&mut cx, Some(Gap { room: 0, ..gap })), Err(Skip::BelowBar { .. })));
+        // under the floor,
+        assert!(matches!(at(&mut cx, Some(Gap { floor: 0.20, ..gap })), Err(Skip::BelowBar { .. })));
+        // or where holding it to resolution would not pay.
+        assert!(matches!(at(&mut cx, Some(Gap { stuck_apr: 40.0, ..gap })), Err(Skip::BelowBar { .. })));
+    }
+
+    /// Sizing a crossing down to the override's room must not be a way past
+    /// the bar. 8c of edge 16 days out nets 4.99c at the touch of 50, which
+    /// is 124%/yr and refused. Four contracts of it net 5.09c, 126%/yr: they
+    /// would clear the bar, and they lock half the floor.
+    #[test]
+    fn a_crossing_sized_to_the_overrides_room_still_answers_to_the_floor() {
+        let mut cx = Cx::default();
+        let r = rel("xvus-fedcut-26-usfed-2026-cut");
+        let b = books("0.25", "0.28", "50", "0.36", "50", "0.40");
+        let at = |cx: &mut Cx, clip, gap| detect_gap(cx, &r, &b, "2026-12-15", 125.0, 300, 0, clip, "0.01", gap);
+        assert!(matches!(at(&mut cx, 100, None), Err(Skip::BelowBar { .. })), "the touch is under the bar");
+        assert!(at(&mut cx, 4, None).is_ok(), "the control: four of it are over");
+
+        let gap = Gap { floor: 0.10, stuck_apr: 20.0, room: 4 };
+        assert!(matches!(at(&mut cx, 100, Some(gap)), Err(Skip::BelowBar { .. })));
+    }
+
+    /// A crossing that clears the bar is not the override's to size: it fires
+    /// whole however little room the override has.
+    #[test]
+    fn a_crossing_over_the_bar_is_not_sized_by_the_gap_override() {
+        let mut cx = Cx::default();
+        let r = rel("xvus-nobel-peace-26-elonmusk");
+        let b = books("0.02", "0.03", "20", "0.08", "20", "0.09");
+        let gap = Gap { floor: 0.10, stuck_apr: 20.0, room: 5 };
+        let got = detect_gap(&mut cx, &r, &b, "2026-07-28", 10.0088, 50, 0, 20, "0.01", Some(gap))
+            .expect("15.8%/yr clears a 10%/yr bar");
+        assert_eq!(got.size, 20);
     }
 
     /// C9, the concrete loss the audit priced. A 3c crossing on an at-the-money
