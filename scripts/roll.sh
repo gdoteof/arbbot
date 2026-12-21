@@ -18,7 +18,9 @@
 #
 # The trader must come back having read the new registry AND say that it reads
 # the roller's cutoffs (its `[roll]` line; a build older than arb-roll prints
-# none and would quote rolled pairs with no cutoff). If it does not, the
+# none and would quote rolled pairs with no cutoff), naming the same families
+# arb-roll rolls (a trader built before a family was added cannot date that
+# family's pairs and would quote them with no hurdle). If it does not, the
 # registry is put back, provided it is still byte for byte the file this run
 # wrote, and the trader restarted on it. Any failure writes data/roll/failed.
 # While that file exists this script does nothing and exits 1: a roll that
@@ -81,6 +83,8 @@ fi
 "$BIN" --write --report "$REPORT" || { say "arb-roll failed; nothing restarted"; exit 1; }
 
 added=$(jq '.added | length' "$REPORT")
+# The families this arb-roll build rolls; the trader must name the same ones.
+stems=$(jq -r '(.stems // []) | join(" ")' "$REPORT")
 want=$(( $(jq '.pairs_before' "$REPORT") + added ))
 backup=
 wrote=
@@ -133,8 +137,8 @@ active "$RECORDER" || fail "the recorder died after restarting; the trader was n
 t1="@$(date +%s)"
 systemctl --user restart "$TRADER"
 if ! wait_for "$TRADER" "$t1" "\[gate\] $want relationships" 300 \
-  || ! wait_for "$TRADER" "$t1" '\[roll\] [0-9]+ rolled pair\(s\)' 120; then
-  what="the trader did not come up on the $want-pair registry saying it reads the roller's cutoffs"
+  || ! wait_for "$TRADER" "$t1" "\[roll\] [0-9]+ rolled pair\(s\).*; stems: $stems\$" 120; then
+  what="the trader did not come up on the $want-pair registry saying it reads the roller's cutoffs for the families [$stems]"
   if restore; then
     rm -f "$PENDING"
     t2="@$(date +%s)"
@@ -157,3 +161,7 @@ done
 # The dashboard resolves pairs through arb-core, like the trader.
 systemctl --user try-restart "$DASH" || say "the dashboard would not restart"
 say "live: $want pairs ($added new)"
+
+# Every roll that adds pairs leaves a copy of the registry; keep the last ten.
+mapfile -t stale < <(ls -1t "$REGISTRY".bak-roll-* 2>/dev/null | tail -n +11)
+(( ${#stale[@]} == 0 )) || rm -f -- "${stale[@]}"

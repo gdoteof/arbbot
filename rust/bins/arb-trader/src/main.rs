@@ -2457,6 +2457,8 @@ async fn main() {
     // Pairs `arb-roll` added take their entry cutoff from the roller's blackout
     // file. `scripts/roll.sh` waits for this line: a build that does not print
     // it does not read that file, and must not be left running rolled pairs.
+    // It also names the families this build can date: a pair of a family
+    // added to arb-roll after this binary was built has no resolve date here.
     if !bench {
         let rolled: Vec<&str> =
             quoters.iter().map(|q| q.rel.id.as_str()).filter(|id| arb_core::resolve::is_rolled(id)).collect();
@@ -2465,9 +2467,10 @@ async fn main() {
             Err(_) => rolled.len(),
         };
         eprintln!(
-            "[roll] {} rolled pair(s), {uncovered} without a cutoff row in {} (those take no entries)",
+            "[roll] {} rolled pair(s), {uncovered} without a cutoff row in {} (those take no entries); stems: {}",
             rolled.len(),
             arb_core::roll::blackouts_path(&args.exit_blackouts),
+            arb_core::roll::STEMS.join(" "),
         );
     }
     eprintln!(
