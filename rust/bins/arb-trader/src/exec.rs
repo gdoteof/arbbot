@@ -1679,6 +1679,10 @@ impl Executor {
             }
             return;
         };
+        // The moment the request leaves for the venue, on both clocks: the
+        // monotonic one for the two durations, the wall one so the line can be
+        // set against the `ts_local_ns` of the fill that caused the order.
+        let (queued, sent, sent_ns) = (cmd.t_read, Instant::now(), now_ns());
         let res = tokio::task::spawn_blocking(move || {
             let _g = guard;
             match &cmd.action {
@@ -1689,6 +1693,7 @@ impl Executor {
             }
         })
         .await;
+        let wire = sent.elapsed();
         // Whatever the venue did, the engine is TOLD. Both arms below report,
         // and the failure arm is the one that used to end here.
         //
@@ -1702,6 +1707,19 @@ impl Executor {
                 match (venue_oid, &placing) {
                     (Some(vid), Some(p)) => {
                         eprintln!("[exec] {venue:?} placed {} -> {vid}", p.client_order_id);
+                        // A taker is a hedge, an exit or a crossing leg: the
+                        // orders whose speed is the point. `queued_us` is the
+                        // engine's decision to the send, `wire_us` the send to
+                        // the venue's answer. Makers are left out: they are
+                        // tens of thousands of lines a day.
+                        if is_taker(p) {
+                            eprintln!(
+                                "[exec] {venue:?} timing {} sent_ns={sent_ns} queued_us={} wire_us={}",
+                                p.client_order_id,
+                                sent.duration_since(queued).as_micros(),
+                                wire.as_micros(),
+                            );
+                        }
                         claim(vid.clone());
                         tell_engine(
                             acks,
