@@ -124,6 +124,37 @@ impl VenueError {
             _ => Retry::Now,
         }
     }
+
+    /// Whether this is the venue saying it booked NO order for the place it
+    /// answers, so that nothing rests under that place's `client_order_id`.
+    ///
+    /// Only the refusals `arbbot-trader-m3` has logged on Kalshi's place
+    /// endpoint, 2026-11-01 to 2026-12-27, and only as a 4xx:
+    ///
+    /// ```text
+    ///   2212x  409 trading_is_paused
+    ///   1450x  403 Your_location_attestation_for_API_trading_is_missing_or_expired...
+    ///     25x  400 invalid_order                (details: post only cross)
+    ///     12x  404 insufficient_shard_balance
+    /// ```
+    ///
+    /// `order_already_exists` is not one of them: it says an order DOES carry
+    /// the id. Neither is any 5xx (100x `service_unavailable`, 6x an HTML 503),
+    /// which says the venue failed and not what became of the order. Anything
+    /// else is `false`, which leaves the caller looking for the order.
+    pub fn booked_nothing(&self) -> bool {
+        let VenueError::Status { status: 400..=499, body, .. } = self else {
+            return false;
+        };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(body) else {
+            return false;
+        };
+        let code = v.get("error").and_then(|e| e.get("code")).and_then(|c| c.as_str());
+        code.is_some_and(|c| {
+            matches!(c, "trading_is_paused" | "invalid_order" | "insufficient_shard_balance")
+                || c.starts_with("Your_location_attestation_for_API_trading_is_missing_or_expired")
+        })
+    }
 }
 
 /// Map a serde_json decode error to a typed venue error, distinguishing the
@@ -189,6 +220,59 @@ mod retry_tests {
             VenueError::RateLimited { priority: "critical" },
         ] {
             assert_eq!(e.retry(), Retry::Now, "{e}");
+        }
+    }
+
+    /// The four refusals Kalshi's place endpoint has answered with, each of
+    /// which leaves no order behind.
+    #[test]
+    fn a_place_kalshi_refused_booked_nothing() {
+        for (status, body) in [
+            (409, r#"{"error":{"code":"trading_is_paused","message":"trading is paused"}}"#),
+            (
+                403,
+                r#"{"error":{"code":"Your_location_attestation_for_API_trading_is_missing_or_expired._Please_verify_your_location_in_the_Kalshi_app_or_website,_and_then_retry.","message":"Your location attestation for API trading is missing or expired. Please verify your location in the Kalshi app or website, and then retry."}}"#,
+            ),
+            (
+                400,
+                r#"{"error":{"code":"invalid_order","message":"invalid order","details":"post only cross"}}"#,
+            ),
+            (
+                404,
+                r#"{"error":{"code":"insufficient_shard_balance","message":"insufficient shard balance","details":"This account has no balance on the exchange index (shard) this market trades on. API orders are not funded automatically: transfer funds to that exchange index with POST /portfolio/intra_exchange_instance_transfer, then retry. To trade from a subaccount, fund the exchange index first, then move funds to the subaccount with POST /portfolio/subaccounts/transfer and exchange_index. See https://docs.kalshi.com/getting_started/exchange_sharding#balance-management"}}"#,
+            ),
+        ] {
+            let e = VenueError::Status { endpoint: "kalshi place", status, body: body.into() };
+            assert!(e.booked_nothing(), "{e}");
+        }
+    }
+
+    /// An order may exist behind every one of these, so each still has to be
+    /// looked for: a spent id names an order, a 5xx says nothing about one, and
+    /// a lost answer is no answer.
+    #[test]
+    fn an_answer_that_does_not_rule_an_order_out_is_not_a_refusal() {
+        for e in [
+            place(
+                r#"{"error":{"code":"order_already_exists","message":"order already exists","service":"exchange"}}"#,
+            ),
+            VenueError::Status {
+                endpoint: "kalshi place",
+                status: 503,
+                body: r#"{"error":{"code":"service_unavailable","message":"service_unavailable"}}"#.into(),
+            },
+            VenueError::Status {
+                endpoint: "kalshi place",
+                status: 503,
+                body: r#"{"error":{"code":"trading_is_paused","message":"trading is paused"}}"#.into(),
+            },
+            VenueError::Status { endpoint: "kalshi place", status: 503, body: "<html>".into() },
+            VenueError::Status { endpoint: "pmus place", status: 400, body: "not json".into() },
+            place(r#"{"error":{"code":"some_code_nobody_has_seen"}}"#),
+            VenueError::Transport("timed out".into()),
+            VenueError::Parse { endpoint: "kalshi place", detail: "expected value".into() },
+        ] {
+            assert!(!e.booked_nothing(), "{e}");
         }
     }
 }

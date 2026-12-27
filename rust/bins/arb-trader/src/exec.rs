@@ -1757,14 +1757,22 @@ impl Executor {
                 // written to close — so the hedge retry saw only "no fill" and
                 // re-sent on its 5s interval. 335 times on 2026-07-30.
                 //
-                // ONLY `MarketHalted` is reported. `Retry::Now` is the status
-                // quo by construction, and `Retry::Terminal` needs no message
-                // either: it means THIS request is spent, and every hedge retry
-                // already mints a fresh `client_order_id` (see `apply_hedge_plans`),
-                // so the ordinary retry is already the right response to it. A
-                // message the engine would only ignore is WAL volume bought for
-                // nothing.
-                if let (Some(p), Retry::MarketHalted) = (&placing, e.retry()) {
+                // Of the retry classes ONLY `MarketHalted` is reported.
+                // `Retry::Now` is the status quo by construction, and
+                // `Retry::Terminal` needs no message either: it means THIS
+                // request is spent, and every hedge retry already mints a fresh
+                // `client_order_id` (see `apply_hedge_plans`), so the ordinary
+                // retry is already the right response to it. A message the
+                // engine would only ignore is WAL volume bought for nothing.
+                //
+                // A resting place the venue booked nothing for is reported
+                // whatever its retry class: no order rests under that id, so
+                // the engine owes it no cancel (`Engine::on_place_refused`).
+                // A taker is never cancelled, so its refusal has no reader.
+                let (halted, unbooked) = (e.retry() == Retry::MarketHalted, e.booked_nothing());
+                if let Some(p) =
+                    placing.as_ref().filter(|p| halted || (unbooked && !is_taker(p)))
+                {
                     tell_engine(
                         acks,
                         serde_json::json!({
@@ -1773,7 +1781,8 @@ impl Executor {
                             "market_id": p.market,
                             "order_id": p.client_order_id,
                             "ok": false,
-                            "retry": "market_halted",
+                            "retry": if halted { "market_halted" } else { "now" },
+                            "nothing_booked": unbooked,
                             "error": e.to_string(),
                             "ts_local_ns": now_ns(),
                         }),
@@ -3800,12 +3809,16 @@ mod tests {
         }
     }
 
-    /// A HALTED MARKET IS REPORTED; every other rejection stays silent.
+    /// A HALTED MARKET IS REPORTED, and so is a refusal that booked nothing;
+    /// every other rejection stays silent.
     ///
     /// The executor's half of the 2026-07-30 storm. A refused place answered the
     /// engine with nothing at all, so `trading_is_paused` — a refusal no price
     /// and no interval can fix — was indistinguishable from "not filled yet",
     /// and the hedge re-sent it 335 times.
+    ///
+    /// A refusal that booked nothing is the cancel path's: no order rests under
+    /// that id, so the engine owes it no cancel.
     ///
     /// The silence is deliberate everywhere else and is asserted here so it
     /// stays that way: a REJECTED place is routine (one replay of a 3.7-day
@@ -3813,7 +3826,7 @@ mod tests {
     /// right response to all of it, and a message the engine would only ignore
     /// is WAL volume bought for nothing.
     #[tokio::test]
-    async fn only_a_halted_market_is_reported_back_to_the_engine() {
+    async fn a_refused_place_is_reported_only_when_the_engine_can_act_on_it() {
         // Verbatim from `arbbot-trader-m3`, 2026-07-30 04:29:06.
         let paused = VenueError::Status {
             endpoint: "kalshi place",
@@ -3829,12 +3842,37 @@ mod tests {
         assert_eq!(told.len(), 1, "the engine is told once: {told:?}");
         assert_eq!(told[0]["kind"], "place_result");
         assert_eq!(told[0]["retry"], "market_halted");
+        assert_eq!(told[0]["nothing_booked"], true, "a halted market books nothing either");
         assert_eq!(told[0]["order_id"], "h2", "named by OUR id — the engine has no other");
         assert_eq!(told[0]["ok"], false);
 
-        // ...and the two refusals that are NOT a halt, including the OTHER 409
-        // on the same endpoint in the same journal.
+        // A maker quote the venue would not book, on a market that is trading.
+        let crossed = VenueError::Status {
+            endpoint: "kalshi place",
+            status: 400,
+            body: r#"{"error":{"code":"invalid_order","message":"invalid order","details":"post only cross"}}"#.into(),
+        };
+        let sink = Arc::new(Recorder {
+            refuse_places_from: 1,
+            place_err: Some(crossed),
+            ..Default::default()
+        });
+        let (_, told) = drain_reporting(Venue::Kalshi, sink, vec![place("m1")]).await;
+        assert_eq!(told.len(), 1, "the engine is told once: {told:?}");
+        assert_eq!(told[0]["kind"], "place_result");
+        assert_eq!(told[0]["order_id"], "m1");
+        assert_eq!(told[0]["nothing_booked"], true);
+        assert_eq!(told[0]["retry"], "now", "and the market is not halted");
+
+        // ...and the refusals with no reader. The OTHER 409 on the same endpoint
+        // in the same journal names an order that exists, a 503 says nothing
+        // about one, and a taker nothing was booked for is never cancelled.
         for e in [
+            VenueError::Status {
+                endpoint: "kalshi place",
+                status: 404,
+                body: r#"{"error":{"code":"insufficient_shard_balance","message":"insufficient shard balance"}}"#.into(),
+            },
             VenueError::Status {
                 endpoint: "kalshi place",
                 status: 409,

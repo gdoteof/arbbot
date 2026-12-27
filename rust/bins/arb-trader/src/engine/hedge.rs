@@ -1024,8 +1024,9 @@ impl Engine {
 
     /// The venue REFUSED a place because the market is halted.
     ///
-    /// The one class of refusal the executor reports (`Retry::MarketHalted`);
-    /// see the emission site in `exec.rs` for why the other two need no message.
+    /// Read for `Retry::MarketHalted` alone; see the emission site in `exec.rs`
+    /// for why the other two classes need no message. What the same message
+    /// says about cancels is `on_place_refused`'s to read.
     /// A refusal on anything that is not a live hedge attempt — a maker quote, a
     /// take-take leg 1, an attempt whose obligation is already discharged — is
     /// read and dropped here: this is the hedge retry's backoff, and it is not
