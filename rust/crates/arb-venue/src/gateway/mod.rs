@@ -380,6 +380,13 @@ pub trait VenueGateway {
     fn market_quote(&self, _market: &str) -> Result<Quote, VenueError> {
         Err(VenueError::NotWired)
     }
+
+    /// [`Self::market_quote`] for many markets in ONE request: a quote for each
+    /// of `markets` the venue answered about. A market it did not answer about
+    /// is left out, and that is no answer, not an empty book.
+    fn market_quotes(&self, _markets: &[String]) -> Result<Vec<Quote>, VenueError> {
+        Err(VenueError::NotWired)
+    }
 }
 
 /// One market's top of book and its tick ladder, venue-neutral.
