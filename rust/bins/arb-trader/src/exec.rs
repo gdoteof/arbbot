@@ -1765,11 +1765,14 @@ impl Executor {
                 // retry is already the right response to it. A message the
                 // engine would only ignore is WAL volume bought for nothing.
                 //
-                // A refusal that booked nothing is reported whatever its retry
-                // class: no order rests under that id, so the engine owes it no
-                // cancel (`Engine::on_place_refused`).
+                // A resting place the venue booked nothing for is reported
+                // whatever its retry class: no order rests under that id, so
+                // the engine owes it no cancel (`Engine::on_place_refused`).
+                // A taker is never cancelled, so its refusal has no reader.
                 let (halted, unbooked) = (e.retry() == Retry::MarketHalted, e.booked_nothing());
-                if let (Some(p), true) = (&placing, halted || unbooked) {
+                if let Some(p) =
+                    placing.as_ref().filter(|p| halted || (unbooked && !is_taker(p)))
+                {
                     tell_engine(
                         acks,
                         serde_json::json!({
@@ -3861,10 +3864,15 @@ mod tests {
         assert_eq!(told[0]["nothing_booked"], true);
         assert_eq!(told[0]["retry"], "now", "and the market is not halted");
 
-        // ...and the two refusals that are neither: the OTHER 409 on the same
-        // endpoint in the same journal names an order that exists, and a 503
-        // says nothing about one.
+        // ...and the refusals with no reader. The OTHER 409 on the same endpoint
+        // in the same journal names an order that exists, a 503 says nothing
+        // about one, and a taker nothing was booked for is never cancelled.
         for e in [
+            VenueError::Status {
+                endpoint: "kalshi place",
+                status: 404,
+                body: r#"{"error":{"code":"insufficient_shard_balance","message":"insufficient shard balance"}}"#.into(),
+            },
             VenueError::Status {
                 endpoint: "kalshi place",
                 status: 409,

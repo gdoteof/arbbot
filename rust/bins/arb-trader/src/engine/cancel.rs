@@ -1503,60 +1503,78 @@ mod cancel_addressing_tests {
         assert_eq!(describe_all(&acts), vec![r#"cancel ClientId("m1")"#]);
         assert!(parked.is_empty(), "an unarmed engine has nothing to wait for");
     }
-    /// An armed engine holding one resting Kalshi quote, `oid`, with no
-    /// executors: every command it dispatches is dropped, so only its own
-    /// records move.
-    fn engine_resting(oid: &str) -> Engine {
+    /// An armed engine holding one resting Kalshi quote, `oid`, and the far end
+    /// of its Kalshi executor channel.
+    fn engine_resting(oid: &str) -> (Engine, tokio::sync::mpsc::Receiver<crate::exec::ExecCmd>) {
         use super::super::{fill::MakerOrder, test_cfg, test_engine, RunCfg};
         let mut e = test_engine(RunCfg { armed: true, ..test_cfg() });
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        e.exec_txs.insert(Venue::Kalshi, tx);
         e.order_rel.insert(
             oid.into(),
             MakerOrder {
                 rel_id: "r".into(),
                 class: "cross-venue-equivalent",
                 venue: "kalshi".into(),
-                market_id: "K".into(),
+                market_id: "KXNOBELPEACE-27-STC".into(),
                 side: BookSide::Ask,
                 price: "0.12".into(),
                 strategy: "maker-hedge",
             },
         );
-        e
+        (e, rx)
     }
 
-    /// The executor's report of a place the venue would not book.
-    fn refused(oid: &str) -> serde_json::Value {
-        serde_json::json!({"kind": "place_result", "venue": "kalshi", "market_id": "K",
-            "order_id": oid, "ok": false, "retry": "now", "nothing_booked": true,
-            "error": "kalshi place: HTTP 400"})
+    /// The executor's report of a place the venue would not book, as the engine
+    /// reads it off its one ordered channel.
+    fn refuse(e: &mut Engine, oid: &str, nothing_booked: bool) {
+        let line = serde_json::json!({"kind": "place_result", "venue": "kalshi",
+            "market_id": "KXNOBELPEACE-27-STC", "order_id": oid, "ok": false, "retry": "now",
+            "nothing_booked": nothing_booked, "error": "kalshi place: HTTP 400",
+            "ts_local_ns": 1});
+        e.on_feed(
+            crate::feed::FeedMsg { line: line.to_string(), t_read: std::time::Instant::now() },
+            0,
+            &mut [],
+            &HashMap::new(),
+        );
+    }
+
+    fn sent(rx: &mut tokio::sync::mpsc::Receiver<crate::exec::ExecCmd>) -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|c| describe(&c.action)).collect()
     }
 
     /// The venue refused the place and the quoter, which still believes the
-    /// quote rests, then pulls it. Nothing is parked, so nothing waits out the
-    /// ack grace and escalates to a read of the whole order history.
+    /// quote rests, then reprices it. The new quote goes out and nothing is
+    /// parked for the old one, so nothing waits out the ack grace and escalates
+    /// to a read of the whole order history.
     #[test]
-    fn a_cancel_for_an_order_the_venue_refused_is_not_owed() {
-        let mut e = engine_resting("m1");
-        e.on_place_refused(&refused("m1"));
-        e.intents.push(cancel_of("K", "m1", Venue::Kalshi));
-        e.drain_intents(None);
-        assert!(e.parked_cancels.is_empty(), "nothing rests under m1");
-        assert!(
-            cancel_work(&e.parked_cancels, &e.oid_venue, after(t0(), 60.0), false).is_empty(),
-            "so no client-id cancel goes looking for it"
+    fn a_reprice_of_an_order_the_venue_refused_owes_it_no_cancel() {
+        let (mut e, mut rx) = engine_resting("m1785257819045");
+        refuse(&mut e, "m1785257819045", true);
+        e.intents.push(intent(LIVE_REPRICE));
+        e.drain_intents(Option::<&arb_core::scan::Rel>::None);
+        assert!(e.parked_cancels.is_empty(), "nothing rests under the id the venue refused");
+        assert_eq!(
+            sent(&mut rx),
+            vec![
+                "withdraw m1785257819045",
+                "place KXNOBELPEACE-27-STC @0.13 as m1785257819053"
+            ],
+            "and the new quote still goes out"
         );
-        assert!(e.unbooked.is_empty(), "and the refusal is spent on that one cancel");
+        assert!(e.unbooked.is_empty(), "the refusal is spent on that one cancel");
     }
 
     /// The other order of events: the quoter pulls the quote while its place is
     /// still on the wire, so the cancel is parked, and the refusal lands after.
     #[test]
     fn a_refusal_retires_the_cancel_already_parked_for_that_order() {
-        let mut e = engine_resting("m1");
-        e.intents.push(cancel_of("K", "m1", Venue::Kalshi));
-        e.drain_intents(None);
+        let (mut e, _rx) = engine_resting("m1");
+        e.intents.push(cancel_of("KXNOBELPEACE-27-STC", "m1", Venue::Kalshi));
+        e.drain_intents(Option::<&arb_core::scan::Rel>::None);
         assert!(e.parked_cancels.contains_key("m1"), "parked: no ack has named the order");
-        e.on_place_refused(&refused("m1"));
+        refuse(&mut e, "m1", true);
         assert!(e.parked_cancels.is_empty(), "the venue never booked it");
         assert!(e.unbooked.is_empty(), "and there is no later cancel to wait for");
     }
@@ -1566,20 +1584,18 @@ mod cancel_addressing_tests {
     /// be cancelled: a resting quote of this engine's.
     #[test]
     fn only_a_refusal_that_booked_nothing_for_that_order_retires_its_cancel() {
-        let mut e = engine_resting("m1");
-        e.intents.push(cancel_of("K", "m1", Venue::Kalshi));
-        e.drain_intents(None);
-        let mut halted_only = refused("m1");
-        halted_only["nothing_booked"] = serde_json::json!(false);
-        e.on_place_refused(&halted_only);
-        e.on_place_refused(&refused("m2"));
+        let (mut e, _rx) = engine_resting("m1");
+        e.intents.push(cancel_of("KXNOBELPEACE-27-STC", "m1", Venue::Kalshi));
+        e.drain_intents(Option::<&arb_core::scan::Rel>::None);
+        refuse(&mut e, "m1", false);
+        refuse(&mut e, "m2", true);
         assert!(e.parked_cancels.contains_key("m1"), "m1 may be resting: its cancel is owed");
-
-        let mut taker = engine_resting("t1");
-        taker.order_rel.get_mut("t1").expect("t1").strategy = "take-take";
-        taker.on_place_refused(&refused("t1"));
-        taker.on_place_refused(&refused("h1"));
-        assert!(taker.unbooked.is_empty(), "an IOC and an unknown id are never cancelled");
         assert!(e.unbooked.is_empty(), "m2 is not an order this engine holds");
+
+        let (mut taker, _rx) = engine_resting("t1");
+        taker.order_rel.get_mut("t1").expect("t1").strategy = "take-take";
+        refuse(&mut taker, "t1", true);
+        refuse(&mut taker, "h1", true);
+        assert!(taker.unbooked.is_empty(), "an IOC and an unknown id are never cancelled");
     }
 }
