@@ -685,6 +685,10 @@ struct Engine {
     oid_venue: HashMap<String, String>,
     /// Cancels waiting on the ack that will make them addressable, by OUR id.
     parked_cancels: HashMap<String, ParkedCancel>,
+    /// Resting orders the venue refused to book, by OUR id, until the cancel
+    /// the quoter will decide for each: nothing rests under one, so that
+    /// cancel is not owed (`cancel::on_place_refused`).
+    unbooked: std::collections::HashSet<String>,
     n_cancel_escalated: u64,
     /// Every hedge ATTEMPT we placed, by OUR id — superseded ones included, so a
     /// late frame on one is still recognisable. Deliberately separate from the
@@ -991,6 +995,7 @@ impl Engine {
             venue_oid: HashMap::new(),
             oid_venue: HashMap::new(),
             parked_cancels: HashMap::new(),
+            unbooked: std::collections::HashSet::new(),
             n_cancel_escalated: 0,
             hedge_orders: HashMap::new(),
             pending_hedges: HashMap::new(),
@@ -1151,6 +1156,13 @@ impl Engine {
                              remaining command(s) of this intent"
                         );
                         break;
+                    }
+                }
+                // Nothing rests under an id the venue refused to book, so the
+                // cancel just decided for it is not owed.
+                if let Some(oid) = owed.as_deref() {
+                    if self.unbooked.remove(oid) {
+                        self.parked_cancels.remove(oid);
                     }
                 }
             }
@@ -2406,15 +2418,16 @@ impl Engine {
                 return;
             }
             // ...and the venue's answer to a PLACE it refused, but ONLY when
-            // that refusal is one no retry can fix:
+            // that refusal is one no retry can fix, or one that booked nothing:
             //   {"kind":"place_result","venue":...,"market_id":str,
-            //    "order_id":str,"ok":false,"retry":"market_halted",
-            //    "error":str,"ts_local_ns":int}
+            //    "order_id":str,"ok":false,"retry":"market_halted"|"now",
+            //    "nothing_booked":bool,"error":str,"ts_local_ns":int}
             // A place normally answers with an `order_ack` or with nothing, and
             // "nothing" is indistinguishable from "not filled yet" — which is
             // how one halted Kalshi market drew 335 identical hedge places on
             // 2026-07-30. `Retry` in arb-venue is what makes the distinction.
             "place_result" => {
+                self.on_place_refused(&v);
                 self.on_place_result(&v);
                 return;
             }

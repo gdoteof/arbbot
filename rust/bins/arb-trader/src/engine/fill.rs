@@ -58,7 +58,7 @@ impl MakerOrder {
 
     /// Maker orders reserve a market-side slot; take-take entries reserve
     /// their own order id until terminal venue evidence arrives.
-    fn rested(&self) -> bool {
+    pub(super) fn rested(&self) -> bool {
         self.strategy != "take-take"
     }
 

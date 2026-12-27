@@ -575,6 +575,25 @@ impl Engine {
         }
     }
 
+    /// A `place_result` that says the venue booked nothing for the place.
+    ///
+    /// No order rests under that id, so no cancel is owed for it: one already
+    /// parked is retired, and for a resting order the id is kept until the
+    /// quoter decides its cancel, which `drain_intents` retires on the spot.
+    /// Left alone, that cancel waits out [`CANCEL_ACK_GRACE`] for an ack that
+    /// cannot come and escalates to a read of Kalshi's whole order history.
+    pub(super) fn on_place_refused(&mut self, v: &serde_json::Value) {
+        if v.get("nothing_booked").and_then(|x| x.as_bool()) != Some(true) {
+            return;
+        }
+        let Some(oid) = v.get("order_id").and_then(|x| x.as_str()) else { return };
+        if self.parked_cancels.remove(oid).is_none()
+            && self.order_rel.get(oid).is_some_and(|m| m.rested())
+        {
+            self.unbooked.insert(oid.to_string());
+        }
+    }
+
     /// The venue's answer to a cancel this engine sent (`exec::cancel_result`).
     ///
     /// This is the event the executor never emitted. Its absence is why a
@@ -1483,5 +1502,84 @@ mod cancel_addressing_tests {
         );
         assert_eq!(describe_all(&acts), vec![r#"cancel ClientId("m1")"#]);
         assert!(parked.is_empty(), "an unarmed engine has nothing to wait for");
+    }
+    /// An armed engine holding one resting Kalshi quote, `oid`, with no
+    /// executors: every command it dispatches is dropped, so only its own
+    /// records move.
+    fn engine_resting(oid: &str) -> Engine {
+        use super::super::{fill::MakerOrder, test_cfg, test_engine, RunCfg};
+        let mut e = test_engine(RunCfg { armed: true, ..test_cfg() });
+        e.order_rel.insert(
+            oid.into(),
+            MakerOrder {
+                rel_id: "r".into(),
+                class: "cross-venue-equivalent",
+                venue: "kalshi".into(),
+                market_id: "K".into(),
+                side: BookSide::Ask,
+                price: "0.12".into(),
+                strategy: "maker-hedge",
+            },
+        );
+        e
+    }
+
+    /// The executor's report of a place the venue would not book.
+    fn refused(oid: &str) -> serde_json::Value {
+        serde_json::json!({"kind": "place_result", "venue": "kalshi", "market_id": "K",
+            "order_id": oid, "ok": false, "retry": "now", "nothing_booked": true,
+            "error": "kalshi place: HTTP 400"})
+    }
+
+    /// The venue refused the place and the quoter, which still believes the
+    /// quote rests, then pulls it. Nothing is parked, so nothing waits out the
+    /// ack grace and escalates to a read of the whole order history.
+    #[test]
+    fn a_cancel_for_an_order_the_venue_refused_is_not_owed() {
+        let mut e = engine_resting("m1");
+        e.on_place_refused(&refused("m1"));
+        e.intents.push(cancel_of("K", "m1", Venue::Kalshi));
+        e.drain_intents(None);
+        assert!(e.parked_cancels.is_empty(), "nothing rests under m1");
+        assert!(
+            cancel_work(&e.parked_cancels, &e.oid_venue, after(t0(), 60.0), false).is_empty(),
+            "so no client-id cancel goes looking for it"
+        );
+        assert!(e.unbooked.is_empty(), "and the refusal is spent on that one cancel");
+    }
+
+    /// The other order of events: the quoter pulls the quote while its place is
+    /// still on the wire, so the cancel is parked, and the refusal lands after.
+    #[test]
+    fn a_refusal_retires_the_cancel_already_parked_for_that_order() {
+        let mut e = engine_resting("m1");
+        e.intents.push(cancel_of("K", "m1", Venue::Kalshi));
+        e.drain_intents(None);
+        assert!(e.parked_cancels.contains_key("m1"), "parked: no ack has named the order");
+        e.on_place_refused(&refused("m1"));
+        assert!(e.parked_cancels.is_empty(), "the venue never booked it");
+        assert!(e.unbooked.is_empty(), "and there is no later cancel to wait for");
+    }
+
+    /// A cancel stays owed unless the venue said it booked nothing for THAT
+    /// order, and a refusal is remembered only for an order that could come to
+    /// be cancelled: a resting quote of this engine's.
+    #[test]
+    fn only_a_refusal_that_booked_nothing_for_that_order_retires_its_cancel() {
+        let mut e = engine_resting("m1");
+        e.intents.push(cancel_of("K", "m1", Venue::Kalshi));
+        e.drain_intents(None);
+        let mut halted_only = refused("m1");
+        halted_only["nothing_booked"] = serde_json::json!(false);
+        e.on_place_refused(&halted_only);
+        e.on_place_refused(&refused("m2"));
+        assert!(e.parked_cancels.contains_key("m1"), "m1 may be resting: its cancel is owed");
+
+        let mut taker = engine_resting("t1");
+        taker.order_rel.get_mut("t1").expect("t1").strategy = "take-take";
+        taker.on_place_refused(&refused("t1"));
+        taker.on_place_refused(&refused("h1"));
+        assert!(taker.unbooked.is_empty(), "an IOC and an unknown id are never cancelled");
+        assert!(e.unbooked.is_empty(), "m2 is not an order this engine holds");
     }
 }
