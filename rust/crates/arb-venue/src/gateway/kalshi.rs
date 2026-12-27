@@ -46,9 +46,12 @@ const K_FILLS_MAX_PAGES: usize = 5;
 /// An ERROR, not a truncated list, for the same reason as
 /// [`K_FILLS_MAX_PAGES`]: a caller cannot tell a prefix from the whole account,
 /// and `resting_order_ids` answering `Ok(vec![])` over a prefix is "PROVEN
-/// clean" over a book nobody read. 50 pages is 50,000 rows at
-/// [`K_ORDERS_PAGE_LIMIT`], so reaching it means the cursor is not terminating.
-const K_ORDERS_MAX_PAGES: usize = 50;
+/// clean" over a book nobody read.
+///
+/// The venue keeps about two days of cancelled orders in this list, so its
+/// length follows how many quotes were sent in that time: 49 pages on
+/// 2026-12-27. 200 pages is 200,000 rows at [`K_ORDERS_PAGE_LIMIT`].
+const K_ORDERS_MAX_PAGES: usize = 200;
 /// Rows per page of that walk. At 100 the history OUTGREW the cap: 6,982 rows
 /// back to 2026-08-11 on 2026-09-26 is 70 pages, so every sweep failed closed
 /// and the trader could neither stop clean nor start. Kalshi serves 1,000 a
@@ -171,10 +174,10 @@ impl<T: Transport> KalshiGateway<T> {
         self.transport.send(method, path, query, &headers, body)
     }
 
-    /// ALL orders across pages. `/portfolio/orders` is paginated (1,000/page +
-    /// cursor) and `?status=resting` returns NOTHING, so page the full list and
-    /// filter status client-side. Skipping pagination orphans older resting
-    /// orders — that is naked-leg risk, not a cosmetic bug.
+    /// ALL orders across pages. `/portfolio/orders` is the order HISTORY, newest
+    /// first, 1,000 a page behind a cursor. Skipping pagination orphans older
+    /// resting orders — that is naked-leg risk, not a cosmetic bug. The sweep
+    /// does not come through here: see [`Self::sweepable`].
     ///
     /// [`Priority::Critical`], not Background, because this is not a poll: it
     /// is a limb of the cancel path. Every caller is one — [`Self::find_ours`]
@@ -205,11 +208,87 @@ impl<T: Transport> KalshiGateway<T> {
     /// `resting_order_ids` returning early would be "PROVEN clean" over exactly
     /// that. Incomplete means: cancel what we did find, prove nothing.
     fn listing(&self) -> Result<Listing, VenueError> {
-        self.listing_for(None)
+        self.walk(None, None)
     }
 
-    /// [`Self::listing`], allowed to stop once ONE named order has been found
-    /// resting.
+    /// One page of `/portfolio/orders`, unparsed.
+    fn orders_body(&self, query: &str) -> Result<String, VenueError> {
+        let r = self.call(Priority::Critical, "GET", K_ORDERS, Some(query), None)?;
+        if r.status != 200 {
+            return Err(VenueError::Status {
+                endpoint: "kalshi orders",
+                status: r.status,
+                body: r.body,
+            });
+        }
+        Ok(r.body)
+    }
+
+    /// What the two halves of the sweep read: every RESTING order, and the
+    /// newest page of the history.
+    ///
+    /// The sweep runs on every start, every stop and every kill, and a walk of
+    /// the whole history is tens of megabytes and many seconds of that — while
+    /// the orders it is there to cancel go on resting. So the resting orders are
+    /// asked for by name, `status=resting`, which is one small page.
+    ///
+    /// The newest page of the history is read first, unfiltered, for two things
+    /// the filtered list cannot give:
+    ///   * the premise [`Book`] checks. A book with nothing of ours resting has
+    ///     no tagged row to show that the list echoes `client_order_id`; the
+    ///     history always does.
+    ///   * a check on the filter. Every order that page shows resting must come
+    ///     back from the filter too, unless it has finished in between, which
+    ///     its own status read settles. A filter that leaves out an order still
+    ///     resting cannot say the book is clean, so the whole history is walked
+    ///     instead.
+    ///
+    /// When that first page has no cursor it is the whole account, and nothing
+    /// more is asked.
+    fn sweepable(&self) -> Result<Listing, VenueError> {
+        let head =
+            resp::kalshi_orders_page(&self.orders_body(&format!("limit={K_ORDERS_PAGE_LIMIT}"))?)?;
+        if head.cursor.as_deref().unwrap_or_default().is_empty() {
+            return Ok(Listing { orders: head.orders, cut_short: None });
+        }
+        let mut resting = match self.walk(Some("resting"), None) {
+            Ok(resting) => resting,
+            // The page already read is still acted on: the cancel half takes
+            // down what it shows resting, and neither half calls this a
+            // complete list.
+            Err(e) => {
+                return Ok(Listing {
+                    orders: head.orders,
+                    cut_short: Some(format!(
+                        "the resting orders could not be read ({e}); only the newest page of \
+                         the order history was"
+                    )),
+                })
+            }
+        };
+        for h in head.orders.iter().filter(|h| h.is_resting()) {
+            if resting.orders.iter().any(|o| o.order_id == h.order_id) {
+                continue;
+            }
+            let still_resting = self
+                .order_status_at(Priority::Critical, &h.order_id)
+                .map_or(true, |o| o.is_resting());
+            if still_resting {
+                eprintln!(
+                    "[venue] kalshi: `status=resting` did not return {}, which is resting — \
+                     walking the whole order history instead",
+                    h.order_id
+                );
+                return self.listing();
+            }
+        }
+        resting.orders.extend(head.orders.into_iter().filter(|o| !o.is_resting()));
+        Ok(resting)
+    }
+
+    /// The cursor walk behind [`Self::listing`]: of the whole history, or with
+    /// `status` of the orders in that state only. With `stop_at` it may stop
+    /// once ONE named order has been found resting.
     ///
     /// The sweep needs the account; [`Self::find_ours`] needs one row, and
     /// `/portfolio/orders` is the full HISTORY — thousands of finished rows on
@@ -239,7 +318,7 @@ impl<T: Transport> KalshiGateway<T> {
     ///     account, which is the point of [`Self::find_ours`]'s not-found arm.
     ///
     /// [`K_ORDERS_MAX_PAGES`] is what actually bounds those.
-    fn listing_for(&self, stop_at: Option<&str>) -> Result<Listing, VenueError> {
+    fn walk(&self, status: Option<&str>, stop_at: Option<&str>) -> Result<Listing, VenueError> {
         let mut out = Vec::new();
         let mut cursor: Option<String> = None;
         let mut cut_short: Option<String> = None;
@@ -256,33 +335,23 @@ impl<T: Transport> KalshiGateway<T> {
                     ),
                 });
             }
-            let q = match &cursor {
-                Some(c) => format!("limit={K_ORDERS_PAGE_LIMIT}&cursor={c}"),
-                None => format!("limit={K_ORDERS_PAGE_LIMIT}"),
-            };
-            let r = self.call(
-                Priority::Critical,
-                "GET",
-                K_ORDERS,
-                Some(&q),
-                None,
-            )?;
-            pages += 1;
-            if r.status != 200 {
-                return Err(VenueError::Status {
-                    endpoint: "kalshi orders",
-                    status: r.status,
-                    body: r.body,
-                });
+            let mut q = format!("limit={K_ORDERS_PAGE_LIMIT}");
+            if let Some(s) = status {
+                q.push_str(&format!("&status={s}"));
             }
-            let page = match resp::kalshi_orders_page(&r.body) {
+            if let Some(c) = &cursor {
+                q.push_str(&format!("&cursor={c}"));
+            }
+            let body = self.orders_body(&q)?;
+            pages += 1;
+            let page = match resp::kalshi_orders_page(&body) {
                 Ok(p) => p,
                 // Only AFTER a good page. The first page keeps the hard error.
                 Err(e) if cursor.is_some() => {
                     cut_short = Some(format!(
                         "the cursor walk stopped at a page that could not be read ({e}); \
                          body was: {}",
-                        r.body.chars().take(300).collect::<String>()
+                        body.chars().take(300).collect::<String>()
                     ));
                     break;
                 }
@@ -437,7 +506,7 @@ impl<T: Transport> KalshiGateway<T> {
     /// there is no complete list to check, and there is nothing left to check
     /// FOR.
     fn find_ours(&self, coid: &str) -> Result<Ours, VenueError> {
-        let listing = self.listing_for(Some(coid))?;
+        let listing = self.walk(None, Some(coid))?;
         let mut gone: Option<String> = None;
         for o in &listing.orders {
             if o.client_order_id.as_deref() != Some(coid) {
@@ -487,6 +556,26 @@ fn truncated(cut_short: Option<String>) -> Result<(), VenueError> {
     match cut_short {
         Some(why) => Err(VenueError::Parse { endpoint: "kalshi:orders", detail: why }),
         None => Ok(()),
+    }
+}
+
+/// One row of `GET /markets` as a [`super::Quote`].
+fn quote_of(m: resp::KalshiMarket) -> super::Quote {
+    // "0.0000" is how this venue spells an EMPTY side; see `Quote::yes_bid`.
+    let side = |s: String| {
+        let zero = s.trim().parse::<f64>().map(|v| v == 0.0).unwrap_or(false);
+        if zero {
+            None
+        } else {
+            Some(s)
+        }
+    };
+    super::Quote {
+        market: m.ticker,
+        status: m.status,
+        yes_bid: side(m.yes_bid_dollars),
+        yes_ask: side(m.yes_ask_dollars),
+        ladder: m.price_ranges.into_iter().map(|p| (p.start, p.end, p.step)).collect(),
     }
 }
 
@@ -834,7 +923,7 @@ impl<T: Transport> VenueGateway for KalshiGateway<T> {
 
     /// The evidence half of the sweep, scoped to match the cancel half.
     fn resting_order_ids(&self) -> Result<Vec<String>, VenueError> {
-        let listing = self.listing()?;
+        let listing = self.sweepable()?;
         // A walk that was cut short cannot prove anything: the page we never
         // read could hold a resting order of ours, and answering "empty" here is
         // precisely the "PROVEN clean over a book nobody read" defect.
@@ -895,7 +984,7 @@ impl<T: Transport> VenueGateway for KalshiGateway<T> {
         // already fail-closed (`listing` returns Err), so only the
         // 200-with-unreadable-body page could arm — the same hypothesised body
         // class this whole change exists to refuse.
-        let listing = self.listing()?;
+        let listing = self.sweepable()?;
         let cut_short = listing.cut_short;
         let orders = listing.orders;
         if self.unscoped_sweep {
@@ -1047,26 +1136,30 @@ impl<T: Transport> VenueGateway for KalshiGateway<T> {
                 detail: format!("no row for {market} in the listing response"),
             });
         };
-        // "0.0000" is how this venue spells an EMPTY side; see `Quote::yes_bid`.
-        let side = |s: String| {
-            let zero = s.trim().parse::<f64>().map(|v| v == 0.0).unwrap_or(false);
-            if zero {
-                None
-            } else {
-                Some(s)
-            }
-        };
-        Ok(super::Quote {
-            market: m.ticker,
-            status: m.status,
-            yes_bid: side(m.yes_bid_dollars),
-            yes_ask: side(m.yes_ask_dollars),
-            ladder: m
-                .price_ranges
-                .into_iter()
-                .map(|p| (p.start, p.end, p.step))
-                .collect(),
-        })
+        Ok(quote_of(m))
+    }
+
+    /// `tickers=` takes a comma-separated list, and the venue charges the
+    /// request the same whether it names one market or a hundred.
+    ///
+    /// Rows for markets that were not asked about are dropped, for the reason
+    /// [`Self::market_quote`] refuses them.
+    fn market_quotes(&self, markets: &[String]) -> Result<Vec<super::Quote>, VenueError> {
+        let q = format!("limit={}&tickers={}", markets.len(), markets.join(","));
+        let r = self.call(Priority::Critical, "GET", K_MARKETS, Some(&q), None)?;
+        if r.status != 200 {
+            return Err(VenueError::Status {
+                endpoint: "kalshi markets",
+                status: r.status,
+                body: r.body,
+            });
+        }
+        Ok(resp::kalshi_markets(&r.body)?
+            .markets
+            .into_iter()
+            .filter(|m| markets.contains(&m.ticker))
+            .map(quote_of)
+            .collect())
     }
 
     fn positions(&self) -> Result<Self::Positions, VenueError> {

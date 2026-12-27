@@ -311,26 +311,32 @@ fn an_empty_order_id_never_reaches_the_wire() {
     assert!(g.transport.sent().is_empty());
 }
 
-/// K1: /portfolio/orders is paginated and `?status=resting` returns nothing,
-/// so the sweep pages the FULL list and filters client-side. Without this,
-/// older resting orders are never cancelled — naked-leg risk.
+/// K1: /portfolio/orders is the order HISTORY behind a cursor — two days of
+/// cancelled quotes, 49 pages on 2026-12-27 — so the sweep asks for the resting
+/// orders with `status=resting` and does not walk it. An older resting order,
+/// one the newest page does not reach, is still cancelled: missing it is
+/// naked-leg risk.
 ///
 /// The rows are the RECORDED shape (`tests/test_venue_contracts.py::_order`,
 /// live 2026-07-21) and carry no `client_order_id`, so this drives the
 /// `--sweep-unscoped` path: on that shape a SCOPED sweep can attribute nothing
-/// and refuses, which is its own test below. Pagination and the resting filter
-/// are what K1 is about and they are identical either way.
+/// and refuses, which is its own test below. Which orders are read is what K1
+/// is about and it is identical either way.
 #[test]
-fn cancel_all_open_pages_the_full_history_and_cancels_only_resting() {
-    let page1 = r#"{"orders":[{"order_id":"a","status":"resting"},{"order_id":"b","status":"canceled"}],"cursor":"CUR"}"#;
-    let page2 = r#"{"orders":[{"order_id":"c","status":"executed"},{"order_id":"d","status":"resting"}],"cursor":null}"#;
-    let g = gw(vec![(200, page1), (200, page2), (200, "{}"), (200, "{}")])
+fn cancel_all_open_asks_for_the_resting_orders_and_does_not_walk_the_history() {
+    let newest = r#"{"orders":[{"order_id":"a","status":"resting"},{"order_id":"b","status":"canceled"}],"cursor":"CUR"}"#;
+    let resting = r#"{"orders":[{"order_id":"a","status":"resting"},{"order_id":"d","status":"resting"}],"cursor":null}"#;
+    let g = gw(vec![(200, newest), (200, resting), (200, "{}"), (200, "{}")])
         .with_unscoped_sweep(true);
     g.cancel_all_open().unwrap();
 
     let sent = g.transport.sent();
     assert_eq!(sent[0].query.as_deref(), Some("limit=1000"));
-    assert_eq!(sent[1].query.as_deref(), Some("limit=1000&cursor=CUR"), "follows the cursor");
+    assert_eq!(
+        sent[1].query.as_deref(),
+        Some("limit=1000&status=resting"),
+        "the resting orders, not the next page of the history"
+    );
     let cancelled: Vec<&str> = sent[2..].iter().map(|s| s.path.as_str()).collect();
     assert_eq!(
         cancelled,
@@ -338,8 +344,78 @@ fn cancel_all_open_pages_the_full_history_and_cancels_only_resting() {
             "/trade-api/v2/portfolio/events/orders/a",
             "/trade-api/v2/portfolio/events/orders/d",
         ],
-        "only the RESTING orders, across both pages"
+        "every RESTING order, the one behind the newest page included"
     );
+}
+
+/// The newest page of the history checks the filter. An order that page shows
+/// resting, that `status=resting` leaves out, and that is STILL resting when
+/// asked about by id means the filter cannot say the book is clean — so the
+/// whole history is walked, and the order is cancelled.
+#[test]
+fn a_resting_order_the_filter_leaves_out_sends_the_sweep_back_to_the_whole_history() {
+    let newest = format!(r#"{{"orders":[{}],"cursor":"H"}}"#, tagged("x", "resting", "m1"));
+    let nothing = r#"{"orders":[],"cursor":null}"#;
+    let still = r#"{"order":{"order_id":"x","status":"resting","ticker":"KXTEST","side":"yes","action":"buy"}}"#;
+    let walk1 = format!(r#"{{"orders":[{}],"cursor":"W"}}"#, tagged("x", "resting", "m1"));
+    let walk2 = page(&[tagged("older", "canceled", "m0")]);
+    let g = gw(vec![
+        (200, &newest),
+        (200, nothing),
+        (200, still),
+        (200, &walk1),
+        (200, &walk2),
+        (200, "{}"),
+    ]);
+    g.cancel_all_open().unwrap();
+
+    let sent = g.transport.sent();
+    assert_eq!(sent[2].path, "/trade-api/v2/portfolio/orders/x", "asked about by id first");
+    assert_eq!(sent[3].query.as_deref(), Some("limit=1000"), "then the unfiltered walk");
+    assert_eq!(sent[4].query.as_deref(), Some("limit=1000&cursor=W"));
+    assert_eq!(sent[5].path, "/trade-api/v2/portfolio/events/orders/x", "and it is cancelled");
+}
+
+/// ...but an order that FINISHED between the two reads is not the filter's
+/// doing. Its own status settles it, and nothing is walked.
+#[test]
+fn an_order_that_finished_between_the_two_reads_does_not_cost_a_walk() {
+    let newest = format!(r#"{{"orders":[{}],"cursor":"H"}}"#, tagged("x", "resting", "m1"));
+    let nothing = r#"{"orders":[],"cursor":null}"#;
+    let gone = r#"{"order":{"order_id":"x","status":"canceled","ticker":"KXTEST","side":"yes","action":"buy"}}"#;
+    let g = gw(vec![(200, &newest), (200, nothing), (200, gone)]);
+    assert!(g.resting_order_ids().unwrap().is_empty());
+    assert_eq!(g.transport.sent().len(), 3, "two list reads and the one status read");
+}
+
+/// When the resting orders cannot be read at all, the page already in hand is
+/// still acted on — what it shows resting is cancelled — and neither half
+/// reports a complete list.
+#[test]
+fn a_failed_read_of_the_resting_orders_cancels_what_the_newest_page_shows_and_proves_nothing() {
+    let newest = format!(r#"{{"orders":[{}],"cursor":"H"}}"#, tagged("ours", "resting", "m1"));
+    let refused = r#"{"error":{"code":"too_many_requests","message":"too many requests"}}"#;
+
+    let g = gw(vec![(200, &newest), (429, refused), (200, "{}")]);
+    let err = g.cancel_all_open().expect_err("a list that was not read is not a finished sweep");
+    assert!(format!("{err}").contains("resting orders could not be read"), "{err}");
+    let sent = g.transport.sent();
+    assert_eq!(sent.len(), 3, "two list reads and the cancel: {sent:?}");
+    assert_eq!(sent[2].path, "/trade-api/v2/portfolio/events/orders/ours");
+
+    let g = gw(vec![(200, &newest), (429, refused)]);
+    assert!(g.resting_order_ids().is_err(), "and nothing is proven clean");
+}
+
+/// The history page is also where the scope's premise is shown: with nothing of
+/// ours resting, a finished row there still proves the list echoes the tag, so
+/// an order placed by hand does not stop the sweep.
+#[test]
+fn a_tag_on_the_newest_page_of_history_is_enough_when_no_resting_order_carries_one() {
+    let newest = format!(r#"{{"orders":[{}],"cursor":"H"}}"#, tagged("done", "canceled", "m1"));
+    let by_hand = r#"{"orders":[{"order_id":"hand","status":"resting"}],"cursor":null}"#;
+    let g = gw(vec![(200, &newest), (200, by_hand)]);
+    assert!(g.resting_order_ids().unwrap().is_empty(), "not ours, and not a refusal");
 }
 
 // ------------------------------------------ an unreadable list is not empty ---
@@ -475,19 +551,22 @@ fn a_continuation_page_that_cannot_be_read_ends_the_walk_without_proving_anythin
     // the trailing page, with `orders` omitted entirely
     let p2 = r#"{"cursor":""}"#;
 
+    // the newest page of the history, with more behind it
+    let newest = format!(r#"{{"orders":[{}],"cursor":"H"}}"#, tagged("done", "canceled", "m0"));
+
     // the cancel still happens for everything page 1 showed...
-    let g = gw(vec![(200, &p1), (200, p2), (200, "{}")]);
+    let g = gw(vec![(200, &newest), (200, &p1), (200, p2), (200, "{}")]);
     let err = g.cancel_all_open().expect_err("a truncated walk must not report success");
     assert!(format!("{err}").contains("cursor walk stopped"), "{err}");
     let sent = g.transport.sent();
-    assert_eq!(sent.len(), 3, "two page reads and the cancel: {sent:?}");
+    assert_eq!(sent.len(), 4, "three page reads and the cancel: {sent:?}");
     assert_eq!(
-        sent[2].path, "/trade-api/v2/portfolio/events/orders/ours",
+        sent[3].path, "/trade-api/v2/portfolio/events/orders/ours",
         "...the rows we DID read are still cancelled before it reports"
     );
 
     // ...but nothing is proven over a list that was cut short
-    let g = gw(vec![(200, &p1), (200, p2)]);
+    let g = gw(vec![(200, &newest), (200, &p1), (200, p2)]);
     match g.resting_order_ids() {
         Err(VenueError::Parse { endpoint: "kalshi:orders", detail }) => {
             assert!(detail.contains("cursor walk stopped"), "{detail}");
@@ -1119,30 +1198,29 @@ fn a_recovery_over_a_list_that_echoes_no_tags_says_so_instead_of_blaming_the_lag
     }
 }
 
-/// The cursor walk is BOUNDED. It is the one read with no cap and no deadline,
-/// its longest run is the recovery's own not-found path, and it holds the
-/// executor's serial blocking hop while it runs. The Python this ports capped at
-/// 50 pages; the port dropped it.
+/// The cursor walk is BOUNDED. It is the one read with no deadline, its longest
+/// run is the recovery's own not-found path, and it holds the executor's serial
+/// blocking hop while it runs.
 #[test]
 fn a_cursor_that_never_terminates_is_an_error_not_an_endless_walk() {
     let forever = format!(r#"{{"orders":[{}],"cursor":"CUR"}}"#, tagged("o", "resting", "m1"));
-    let g = gw(vec![(200, &forever); 60]);
-    match g.resting_order_ids() {
+    let g = gw(vec![(200, &forever); 210]);
+    match g.all_orders() {
         Err(VenueError::Status { endpoint: "kalshi orders", body, .. }) => {
-            assert!(body.contains("still has a cursor after 50 pages"), "{body}");
+            assert!(body.contains("still has a cursor after 200 pages"), "{body}");
         }
         other => panic!("an unbounded walk is not an answer, got {other:?}"),
     }
-    assert_eq!(g.transport.sent().len(), 50, "it stops AT the cap, not past it");
+    assert_eq!(g.transport.sent().len(), 200, "it stops AT the cap, not past it");
 }
 
 /// ...and the early stop is scoped to the caller that has its answer. The sweep
-/// asks a different question — is this account CLEAN — which no prefix can
-/// answer, so it still walks to the cursor's end.
+/// asks a different question — is this account CLEAN — which the newest page
+/// cannot answer, so it reads every resting order behind that page too.
 #[test]
-fn the_sweep_still_pages_the_whole_account() {
+fn the_sweep_reads_the_resting_orders_behind_the_newest_page() {
     let p1 = format!(r#"{{"orders":[{}],"cursor":"CUR"}}"#, tagged("ours", "resting", "m1"));
-    let p2 = page(&[tagged("later", "resting", "m2")]);
+    let p2 = page(&[tagged("ours", "resting", "m1"), tagged("later", "resting", "m2")]);
     let g = gw(vec![(200, &p1), (200, &p2)]);
     let mut ids = g.resting_order_ids().unwrap();
     ids.sort();
@@ -1550,6 +1628,38 @@ fn a_market_quote_carries_the_whole_tick_ladder_not_just_the_first_rung() {
     assert_eq!(sent.method, "GET");
     assert_eq!(sent.path, "/trade-api/v2/markets");
     assert_eq!(sent.query.as_deref(), Some("tickers=KXTIMEDECADE20S-30-VZEL"));
+}
+
+/// A hundred markets cost the venue's budget what one does, so the tick ladders
+/// are asked for together: one request, a quote for each market asked about,
+/// and a row for a market nobody asked about is not handed back as an answer.
+#[test]
+fn market_quotes_reads_many_markets_in_one_request() {
+    let body = r#"{"markets":[
+     {"price_ranges":[{"end":"1.0000","start":"0.0000","step":"0.0100"}],
+      "status":"active","ticker":"KXA","yes_ask_dollars":"0.4200","yes_bid_dollars":"0.3800"},
+     {"price_ranges":[{"end":"1.0000","start":"0.0000","step":"0.0010"}],
+      "status":"active","ticker":"KXSTRANGER","yes_ask_dollars":"0.0000","yes_bid_dollars":"0.0000"}]}"#;
+    let g = gw(vec![(200, body)]);
+    let quotes = g.market_quotes(&["KXA".to_string(), "KXB".to_string()]).expect("quotes");
+
+    let sent = g.transport.sent();
+    assert_eq!(sent.len(), 1, "one request for both");
+    assert_eq!(sent[0].path, "/trade-api/v2/markets");
+    assert_eq!(sent[0].query.as_deref(), Some("limit=2&tickers=KXA,KXB"));
+    assert_eq!(quotes.len(), 1, "KXB went unanswered and KXSTRANGER was never asked about");
+    assert_eq!(quotes[0].market, "KXA");
+    assert_eq!(
+        quotes[0].ladder,
+        vec![("0.0000".to_string(), "1.0000".to_string(), "0.0100".to_string())]
+    );
+}
+
+/// A refused read is an error for every market in it, not an empty answer.
+#[test]
+fn a_refused_market_quotes_read_is_an_error() {
+    let g = gw(vec![(429, r#"{"error":{"code":"too_many_requests"}}"#)]);
+    assert!(g.market_quotes(&["KXA".to_string()]).is_err());
 }
 
 /// THE `0.0000` TRAP. An empty side comes back as `None`, never as a price of

@@ -24,10 +24,10 @@ Venue values: `kalshi`, `polymarket_us` (QCX DCM), `polymarket_intl`
 
 ### `kalshi-orders-list-history-paginated`
 - **Venue:** kalshi
-- **What the API does:** `GET /portfolio/orders` returns full HISTORY (canceled/executed included), paginated (~100/page + cursor). `?status=resting` returns nothing.
+- **What the API does:** `GET /portfolio/orders` returns full HISTORY (canceled/executed included), newest first, paginated (up to 1,000/page + cursor). Cancelled orders stay in it for about two days, so its length follows the quote rate: 49 pages on 2026-12-27. `?status=resting` returned nothing when this was first written; on 2026-09-26 and 2026-12-27 it returned exactly the resting rows the full walk found.
 - **Failure it caused:** missing pagination orphaned older resting orders during sweeps (the 2x Melenchon/Koch doubles — naked-fill risk).
 - **Current handling:** `src/arbbot/exec/kalshi_gateway.py:85-104` (page all, hard cap 50 pages), `:119-129` (filter `status=="resting"` client-side before cancel-all).
-- **Port requirement:** Always page to cursor exhaustion and filter status client-side; a one-page read of open orders is a naked-fill bug.
+- **Port requirement:** Always page to cursor exhaustion and filter status client-side; a one-page read of open orders is a naked-fill bug. The Rust sweep (`KalshiGateway::sweepable`) asks for `status=resting`, checks it against the newest unfiltered page, and falls back to the full walk when the two disagree.
 
 ### `kalshi-order-visibility-lags-a-create`
 - **Venue:** kalshi

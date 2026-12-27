@@ -1988,6 +1988,11 @@ fn spawn_maker_exit(
     ));
 }
 
+/// Markets one Kalshi `GET /markets` request is asked about when the tick
+/// ladders are refreshed: the venue's default page, and it charges the request
+/// the same for one market or for all of them.
+const PRICE_GRID_BATCH: usize = 100;
+
 /// How often an armed run re-reads venue cash.
 ///
 /// One call per venue per minute is ~1.7% of the 60/min background bucket the
@@ -2629,31 +2634,41 @@ async fn main() {
             }
         }
         let (k, tx) = (k.clone(), tx.clone());
+        let markets: Vec<String> = markets.into_iter().collect();
         tokio::spawn(async move {
             let mut iv = tokio::time::interval(std::time::Duration::from_secs(60));
             iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // One request per market on the Kalshi budget the cancels share.
-            // Held at about the 11-29 average (755 markets a minute) so more
-            // markets lengthen the pass instead of raising the rate.
+            // The engine is handed one market's grid every 85 ms, about the
+            // 11-29 average (755 markets a minute), so a start brings markets
+            // into quoting at that rate however many there are.
             let mut pace = tokio::time::interval(std::time::Duration::from_millis(85));
             pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 iv.tick().await;
-                for market in &markets {
-                    pace.tick().await;
-                    let (sink, name) = (k.clone(), market.clone());
-                    let ranges = match tokio::task::spawn_blocking(move || sink.market_quote(&name)).await {
-                        Ok(Ok(q)) => Some(q.ladder),
+                // One request for each `PRICE_GRID_BATCH` markets, on the Kalshi
+                // budget the cancels share.
+                for batch in markets.chunks(PRICE_GRID_BATCH) {
+                    let (sink, names) = (k.clone(), batch.to_vec());
+                    let quotes = match tokio::task::spawn_blocking(move || sink.market_quotes(&names)).await {
+                        Ok(Ok(quotes)) => quotes,
                         other => {
-                            eprintln!("[price-grid] {market}: metadata unavailable ({other:?}); maker quotes withheld");
-                            None
+                            eprintln!("[price-grid] {} market(s) from {}: metadata unavailable ({other:?}); maker quotes withheld",
+                                      batch.len(), batch[0]);
+                            Vec::new()
                         }
                     };
-                    let line = serde_json::json!({"kind":"price_grid", "venue":"kalshi",
-                        "market_id":market, "ranges":ranges,
-                        "ts_local_ns":(arb_core::clock::now_s()*1e9) as i64}).to_string();
-                    if tx.send(feed::FeedMsg {line, t_read:std::time::Instant::now()}).await.is_err() {
-                        return;
+                    for market in batch {
+                        pace.tick().await;
+                        let ranges = quotes.iter().find(|q| &q.market == market).map(|q| q.ladder.clone());
+                        if ranges.is_none() && !quotes.is_empty() {
+                            eprintln!("[price-grid] {market}: not in the venue's answer; maker quotes withheld");
+                        }
+                        let line = serde_json::json!({"kind":"price_grid", "venue":"kalshi",
+                            "market_id":market, "ranges":ranges,
+                            "ts_local_ns":(arb_core::clock::now_s()*1e9) as i64}).to_string();
+                        if tx.send(feed::FeedMsg {line, t_read:std::time::Instant::now()}).await.is_err() {
+                            return;
+                        }
                     }
                 }
             }

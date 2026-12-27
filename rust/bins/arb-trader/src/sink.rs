@@ -375,6 +375,10 @@ pub trait OrderSink: Send + Sync {
     fn market_quote(&self, _market: &str) -> Result<arb_venue::gateway::Quote, VenueError> {
         Err(VenueError::NotWired)
     }
+    /// [`Self::market_quote`] for many markets in one request.
+    fn market_quotes(&self, _markets: &[String]) -> Result<Vec<arb_venue::gateway::Quote>, VenueError> {
+        Err(VenueError::NotWired)
+    }
 }
 
 /// Every gateway is a sink. The adapter is the same four delegations for both
@@ -443,6 +447,9 @@ where
     }
     fn market_quote(&self, market: &str) -> Result<arb_venue::gateway::Quote, VenueError> {
         VenueGateway::market_quote(self, market)
+    }
+    fn market_quotes(&self, markets: &[String]) -> Result<Vec<arb_venue::gateway::Quote>, VenueError> {
+        VenueGateway::market_quotes(self, markets)
     }
 }
 
@@ -1070,11 +1077,13 @@ mod tests {
     #[test]
     fn a_truncated_cursor_walk_does_not_come_out_as_merely_unconfirmed() {
         // page 1 parses and carries a tag (so the premise holds); page 2 is a
-        // 200 whose body cannot be read. Repeated for every round.
+        // 200 whose body cannot be read. Each list read is the newest page of
+        // the history and then that walk. Repeated for every round.
         let p1 = r#"{"orders":[{"order_id":"o-1","status":"canceled","client_order_id":"m1"}],"cursor":"CUR"}"#;
         let p2 = r#"{"cursor":""}"#;
         let mut replies = Vec::new();
         for _ in 0..40 {
+            replies.push((200, p1.to_string()));
             replies.push((200, p1.to_string()));
             replies.push((200, p2.to_string()));
         }
