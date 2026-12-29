@@ -1441,7 +1441,12 @@ async fn report_undischarged_hedges(
     // ALL of it, adopted or not: an adopted obligation is still a naked leg
     // until its hedge fills, and a sell-back releases what this seeded.
     if let Some(rv) = risk {
-        seed_exposure_from_census(rv, &found, &registry_class_of(&args.registry, rel_meta));
+        seed_exposure_from_census(
+            rv,
+            &found,
+            &registry_class_of(&args.registry, rel_meta),
+            &archived_markets(&args.registry),
+        );
     }
     (left.iter().map(|u| u.missing() as u64).sum(), adopted)
 }
@@ -1548,6 +1553,37 @@ fn registry_class_of(
     out
 }
 
+/// Every market of every pair in the settled archive, `registry-settled.yaml`
+/// beside the registry.
+///
+/// A pair is moved there (`arb-roll`, `scripts/prune_settled_registry.py`) only
+/// once each of its legs has been paid or delisted at its venue, so a market
+/// named here holds no position that can still win or lose.
+///
+/// A missing archive is an empty one. So is one that will not parse, and that
+/// is said: the obligations it would have excused are then counted, which is
+/// the tighter of the two readings.
+fn archived_markets(registry: &str) -> HashSet<String> {
+    let path = std::path::Path::new(registry).with_file_name("registry-settled.yaml");
+    if !path.exists() {
+        return HashSet::new();
+    }
+    match arb_registry::Registry::load(&path.to_string_lossy()) {
+        Ok(reg) => reg
+            .relationships
+            .iter()
+            .flat_map(|r| r.legs.iter().map(|l| l.market_id.clone()))
+            .collect(),
+        Err(e) => {
+            eprintln!(
+                "[risk] {e} — an undischarged obligation on a settled pair stays in the caps \
+                 until the archive reads again"
+            );
+            HashSet::new()
+        }
+    }
+}
+
 /// Book the census as open exposure, so the caps are measured against the leg
 /// that is actually at the venue.
 ///
@@ -1572,10 +1608,21 @@ fn registry_class_of(
 /// registry no longer carries at all has no relationship id here, so it is
 /// booked under the market instead, which keeps it in the global sum and in the
 /// per-relationship listing an operator reads.
+///
+/// UNLESS THE PAIR HAS SETTLED. A market the registry does not carry and the
+/// archive does (`settled`, [`archived_markets`]) has been paid at its venue:
+/// the unhedged leg won or lost there, and no contract is left for a cap to
+/// bound. It is not seeded. `--out` is append-only and nothing ever books a
+/// hedge that was never bought, so the census finds such an obligation at every
+/// start for good; seeded, it would sit under an id no topic family matches and
+/// spend the DEFAULT topic's budget on a position that no longer exists, a
+/// little more with each pair that settles with a leg unhedged. The registry is
+/// asked first, so a pair that is in both files is still counted.
 fn seed_exposure_from_census(
     rv: &risk::RiskView,
     found: &[orphan::Undischarged],
     class_of: &HashMap<String, (String, String)>,
+    settled: &HashSet<String>,
 ) {
     for u in found {
         let qty = u.missing() as f64;
@@ -1584,6 +1631,14 @@ fn seed_exposure_from_census(
         }
         let (rel_id, class) = match class_of.get(&u.hedge_market) {
             Some((rel_id, class)) => (rel_id.clone(), class.clone()),
+            None if settled.contains(&u.hedge_market) => {
+                eprintln!(
+                    "[risk] not seeded: {qty:.0} undischarged contract(s) owed on {} — its pair \
+                     is in the settled archive, so the venues have paid it and nothing is open",
+                    u.hedge_market
+                );
+                continue;
+            }
             None => (format!("unknown:{}", u.hedge_market), "unknown".to_string()),
         };
         rv.record_open(&rel_id, &class, qty);
@@ -3916,7 +3971,7 @@ mod undischarged_seed_tests {
         );
 
         let v = view(&d);
-        seed_exposure_from_census(&v, &found, &class_of());
+        seed_exposure_from_census(&v, &found, &class_of(), &HashSet::new());
         assert_eq!(v.open_ct(REL), 298.0, "the leg is real at the venue");
         let dec = v.check(&rel(), Venue::Kalshi, 5, None);
         assert!(!dec.allowed, "298 open against a 300 cap leaves no room for 5");
@@ -3947,13 +4002,13 @@ mod undischarged_seed_tests {
         assert!(found.is_empty(), "and the census then finds nothing to add");
 
         let v = view(&d);
-        seed_exposure_from_census(&v, &found, &class_of());
+        seed_exposure_from_census(&v, &found, &class_of(), &HashSet::new());
         assert_eq!(v.open_ct(REL), 0.0, "nothing may be counted twice");
 
         // ...and a PARTIAL booking seeds only the remainder.
         let part = orphan::undischarged(&mint(148), vec![basket(100)]);
         let v = view(&d);
-        seed_exposure_from_census(&v, &part, &class_of());
+        seed_exposure_from_census(&v, &part, &class_of(), &HashSet::new());
         assert_eq!(v.open_ct(REL), 48.0);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -3996,7 +4051,7 @@ mod undischarged_seed_tests {
 
         let v = view(&d);
         v.record_open(REL, "cross-venue-equivalent", ledger_open[REL]);
-        seed_exposure_from_census(&v, &found, &class_of());
+        seed_exposure_from_census(&v, &found, &class_of(), &HashSet::new());
         assert_eq!(
             v.open_ct(REL),
             148.0,
@@ -4032,7 +4087,7 @@ mod undischarged_seed_tests {
             v.record_open(&rel, "cross-venue-equivalent", q);
         }
         let after = orphan::undischarged(&mint(148), vec![hedged.clone()]);
-        seed_exposure_from_census(&v, &after, &class_of());
+        seed_exposure_from_census(&v, &after, &class_of(), &HashSet::new());
         assert_eq!(
             v.open_ct(REL),
             0.0,
@@ -4047,7 +4102,7 @@ mod undischarged_seed_tests {
                 v.record_open(&rel, "cross-venue-equivalent", q);
             }
             let found = orphan::undischarged(&mint(148), snapshot);
-            seed_exposure_from_census(&v, &found, &class_of());
+            seed_exposure_from_census(&v, &found, &class_of(), &HashSet::new());
             assert_eq!(v.open_ct(REL), 148.0, "the contracts are real either way");
         }
         let _ = std::fs::remove_dir_all(&d);
@@ -4064,7 +4119,7 @@ mod undischarged_seed_tests {
         // 450 against the $490 global cap (980 x 0.50) leaves room for 40.
         let found = orphan::undischarged(&mint(450), vec![]);
         let v = view(&d);
-        seed_exposure_from_census(&v, &found, &HashMap::new());
+        seed_exposure_from_census(&v, &found, &HashMap::new(), &HashSet::new());
         assert_eq!(v.open_ct(&format!("unknown:{KMKT}")), 450.0);
 
         let dec = v.check(&rel(), Venue::Kalshi, 50, None);
@@ -4075,6 +4130,63 @@ mod undischarged_seed_tests {
             "an unclassifiable id must not inflate a class cap it may not belong to: {:?}",
             dec.reasons
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The same obligation as the test above, on a pair the archive holds: the
+    /// venues have paid it, nothing is seeded, and the clip the global cap
+    /// refused there passes here.
+    #[test]
+    fn an_obligation_on_a_settled_pair_is_not_seeded() {
+        let d = dir("settled");
+        let found = orphan::undischarged(&mint(450), vec![]);
+        let v = view(&d);
+        seed_exposure_from_census(&v, &found, &HashMap::new(), &HashSet::from([KMKT.to_string()]));
+        assert_eq!(v.open_ct(&format!("unknown:{KMKT}")), 0.0);
+        let dec = v.check(&rel(), Venue::Kalshi, 50, None);
+        assert!(dec.allowed, "nothing is open: {:?}", dec.reasons);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// The registry is asked before the archive. A pair in both files (a roll
+    /// put back after a failed start leaves its settled pairs so) is counted
+    /// under its own relationship.
+    #[test]
+    fn a_pair_the_registry_carries_is_seeded_whatever_the_archive_says() {
+        let d = dir("both-files");
+        let found = orphan::undischarged(&mint(148), vec![]);
+        let v = view(&d);
+        seed_exposure_from_census(&v, &found, &class_of(), &HashSet::from([KMKT.to_string()]));
+        assert_eq!(v.open_ct(REL), 148.0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `archived_markets` reads the file beside the registry it is given, and
+    /// names every leg of every pair in it. No file excuses nothing, and
+    /// neither does one that will not parse.
+    #[test]
+    fn the_archive_is_the_file_beside_the_registry() {
+        let d = dir("archive");
+        let registry = d.join("registry.yaml");
+        let registry = registry.to_str().unwrap();
+        assert!(archived_markets(registry).is_empty(), "no archive");
+
+        let archive = d.join("registry-settled.yaml");
+        std::fs::write(
+            &archive,
+            format!(
+                "relationships:\n- id: {REL}\n  legs:\n  - venue: kalshi\n    market_id: {KMKT}\n  \
+                 - venue: polymarket_us\n    market_id: P\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            archived_markets(registry),
+            HashSet::from([KMKT.to_string(), "P".to_string()])
+        );
+
+        std::fs::write(&archive, "relationships: [").unwrap();
+        assert!(archived_markets(registry).is_empty(), "an archive that will not parse");
         let _ = std::fs::remove_dir_all(&d);
     }
 }
