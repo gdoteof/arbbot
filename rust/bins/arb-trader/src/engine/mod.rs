@@ -125,9 +125,10 @@ pub struct RunCfg {
     /// `orphan` documents why a second hedger would be a double hedge, and
     /// what it takes for the engine to be the one hedger instead.
     ///
-    /// It is no longer the only thing done with the census: those contracts are
-    /// also seeded into `risk` at startup (`seed_exposure_from_census`), because
-    /// a leg that is real at the venue is exposure whatever the ledger says.
+    /// It is no longer the only thing done with the census: those contracts,
+    /// less any on a pair that has since settled, are also seeded into `risk`
+    /// at startup (`seed_exposure_from_census`), because a leg that is real at
+    /// the venue is exposure whatever the ledger says.
     /// While this field WAS the only consumer, a restart re-authorised the full
     /// per-relationship cap on top of an unhedged position.
     pub hedges_undischarged: u64,

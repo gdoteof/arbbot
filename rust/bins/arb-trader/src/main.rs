@@ -1438,8 +1438,9 @@ async fn report_undischarged_hedges(
     for l in orphan::report(&left, &rel_of, arb_core::clock::now_s()) {
         eprintln!("{l}");
     }
-    // ALL of it, adopted or not: an adopted obligation is still a naked leg
-    // until its hedge fills, and a sell-back releases what this seeded.
+    // Adopted or not: an adopted obligation is still a naked leg until its
+    // hedge fills, and a sell-back releases what this seeded. Only an
+    // obligation on a settled pair is left out.
     if let Some(rv) = risk {
         seed_exposure_from_census(
             rv,
@@ -1614,10 +1615,11 @@ fn archived_markets(registry: &str) -> HashSet<String> {
 /// the unhedged leg won or lost there, and no contract is left for a cap to
 /// bound. It is not seeded. `--out` is append-only and nothing ever books a
 /// hedge that was never bought, so the census finds such an obligation at every
-/// start for good; seeded, it would sit under an id no topic family matches and
-/// spend the DEFAULT topic's budget on a position that no longer exists, a
-/// little more with each pair that settles with a leg unhedged. The registry is
-/// asked first, so a pair that is in both files is still counted.
+/// start for good; seeded, it would sit under the market's id, which as a rule
+/// matches no topic family, and spend the DEFAULT topic's budget on a position
+/// that no longer exists, a little more with each pair that settles with a leg
+/// unhedged. The registry is asked first, so a pair that is in both files is
+/// still counted.
 fn seed_exposure_from_census(
     rv: &risk::RiskView,
     found: &[orphan::Undischarged],
