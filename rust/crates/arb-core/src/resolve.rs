@@ -223,8 +223,7 @@ const RULES: &[(&str, &str, bool)] = &[
     // the Fed's January dissent count with its statement, the Bank of Russia
     // 02-12. The year-end fed funds range is read at 23:59 ET on 2027-12-31.
     // SpaceX and Anthropic (fiscal 2027, reported early 2028) take PM-US's
-    // dates. Capex guidance: a Yes pays with the fourth-quarter report, a No
-    // waits for Kalshi's window to close on 03-31, so the rows take that.
+    // dates.
     ("xvus-cb-boi-27jan", "2027-01-04", true),
     ("xvus-ism-mfg-26dec", "2027-01-05", true),
     ("xvus-krunemp-26dec", "2027-01-12", true),
@@ -233,9 +232,6 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-fedfunds-27dec", "2028-01-01", false),
     ("xvus-spcx-26q4", "2027-02-18", true),
     ("xvus-ant-fy27", "2028-02-25", true),
-    ("xvus-amzn-fy27", "2027-04-01", true),
-    ("xvus-googl-fy27", "2027-04-01", true),
-    ("xvus-meta-fy27", "2027-04-01", true),
     ("xvus-gas-26dec", "2027-01-01", false),
     ("xvus-dsl-26dec", "2027-01-01", false),
     // Weekly prints, each on its publication day: the Arena leaderboard 12-21,
@@ -678,30 +674,55 @@ mod tests {
         assert_eq!(resolve_date("xvus-fedmtg-26dec-nochng"), Some(("2026-12-09", true)));
     }
 
-    /// A rolled pair's id is its own row, and a row in `RULES` still wins.
+    /// Every row added 2027-01-01 dates an id of its own family, and the rows
+    /// that share a prefix with an older one sit ahead of it.
     #[test]
     fn the_2027_01_01_rows_date_their_families_and_no_one_elses() {
         for (id, date) in [
-            // A longer prefix ahead of the row it shares a stem with.
-            ("xvus-sen27-mnnomd-alfranken", "2027-08-13"),
+            ("xvus-cb-boi-27jan-nochng", "2027-01-04"),
+            ("xvus-ism-mfg-26dec-ge54", "2027-01-05"),
+            ("xvus-krunemp-26dec-gt2p6", "2027-01-12"),
+            ("xvus-fomcdissent-27jan-eq3", "2027-01-27"),
+            ("xvus-cb-cbr-27feb-nochng", "2027-02-12"),
+            ("xvus-fedfunds-27dec-ge4p25", "2028-01-01"),
+            ("xvus-spcx-26q4-npc-gt295gw", "2027-02-18"),
+            ("xvus-ant-fy27-rev-gt180b", "2028-02-25"),
+            ("xvus-steam-26-hof-eldenring", "2027-01-03"),
+            ("xvus-baftanom-27-film-theodyssey", "2027-01-20"),
+            ("xvus-bafta-27-film-theodyssey", "2027-02-22"),
+            ("xvus-whr-27-first-finland", "2027-03-21"),
+            ("xvus-nyt100-27-top10-viacarota", "2027-06-30"),
+            ("xvus-spotify-27-artist2-taylorswift", "2027-12-03"),
+            ("xvus-ngapres-27-atikuabubakar", "2027-02-09"),
+            ("xvus-mngpres-27-gombojavynzandanshatar", "2027-03-14"),
+            ("xvus-anchoragemayor-27-suzannelafrance", "2027-05-21"),
+            ("xvus-cospringsmayor-27-yemimobolade", "2027-05-21"),
+            ("xvus-slcmayor-27-rossromero", "2027-11-19"),
+            ("xvus-orlandomayor-27-annaeskamani", "2027-12-10"),
+            ("xvus-twnpres-28-kmt", "2028-01-18"),
+            ("xvus-hr28-az03-d", "2028-11-10"),
+            // A longer prefix ahead of the row it shares a stem with: the
+            // special general election and its primary, three states and the
+            // early ones, each nominee contest and its general election.
             ("xvus-sen27-mn-d", "2027-11-05"),
-            ("xvus-prim28-pa-dem-joshshapiro", "2028-04-28"),
+            ("xvus-sen27-mnnomd-alfranken", "2027-08-13"),
             ("xvus-prim28-ca-rep-jdvance", "2028-03-10"),
+            ("xvus-prim28-tx-rep-tedcruz", "2028-03-10"),
+            ("xvus-prim28-pa-dem-joshshapiro", "2028-04-28"),
             ("xvus-prim28-nh-rep-jdvance", "2028-03-03"),
+            ("xvus-sen28-innomr-toddyoung", "2028-05-05"),
             ("xvus-sen28-kynomr-danielcameron", "2028-05-19"),
+            ("xvus-sen28-conomd-michaelbennet", "2028-06-30"),
+            ("xvus-sen28-ksnomr-vickischmidt", "2028-08-04"),
+            ("xvus-sen28-tnnomr-timburchett", "2028-08-06"),
+            ("xvus-sen28-ctnomd-richardblumenthal", "2028-08-11"),
+            ("xvus-sen28-flnomd-angienixon", "2028-08-25"),
             ("xvus-sen28-ky-d", "2028-11-10"),
             ("xvus-sen28-tn-r", "2028-11-10"),
             ("xvus-gov28-innomr-toddrokita", "2028-05-05"),
-            ("xvus-hr28-akal-d", "2028-11-10"),
-            // Families whose names start like an older one's.
-            ("xvus-baftanom-27-film-theodyssey", "2027-01-20"),
-            ("xvus-bafta-27-film-theodyssey", "2027-02-22"),
-            ("xvus-ant-fy27-rev-gt100b", "2028-02-25"),
+            // Older rows keep their own ids, and cover the new names in theirs.
             ("xvus-ant-27feb-rev-gt22p0b", "2027-02-26"),
-            ("xvus-cb-boi-27jan-nochng", "2027-01-04"),
-            ("xvus-fedfunds-27dec-ge4p25", "2028-01-01"),
             ("xvus-fedmtg-27jan-hike25", "2027-01-27"),
-            // Older rows that already cover the new names.
             ("xvus-oscars-27-bestsong-runway", "2027-03-16"),
             ("xvus-globes-27-song-lanieve", "2027-01-11"),
             ("xvus-nfldraft-27-top5-archmanning", "2027-04-30"),
@@ -711,6 +732,7 @@ mod tests {
         }
     }
 
+    /// A rolled pair's id is its own row, and a row in `RULES` still wins.
     #[test]
     fn a_rolled_pair_resolves_on_the_day_in_its_id() {
         assert_eq!(resolve_date("xvus-gasw-26dec28-gt3p34"), Some(("2026-12-28", false)));
