@@ -50,7 +50,7 @@
        {
         "close_time": "2026-12-31T04:59:00Z",
         "exchange_index": 0,
-        "rules_primary": "If AAA reports that the maximum price of national average regular gas for the US is greater than $3.60 at any time from December 1, 2026 through December 31, 2026, inclusive, then the market resolves to Yes.",
+        "rules_primary": "If AAA reports that the price of national average regular gas for the US is greater than $3.60 at any time from December 1, 2026 through December 31, 2026, inclusive, then the market resolves to Yes.",
         "rules_secondary": "",
         "status": "active",
         "ticker": "KXAAAGASMAXM-26DEC31-3.60"
