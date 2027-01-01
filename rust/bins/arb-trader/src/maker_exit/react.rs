@@ -400,11 +400,10 @@ mod tests {
         assert_eq!(from("fedmtg-27apr"), 1_808_884_800.0, "2027-04-28T04:00:00Z");
         // A bounded row covers a reveal that does not decide its family, so
         // some later open row must cover the reveal that does: without one the
-        // family trades straight through its own resolution. A row on a whole
-        // rolled stem (`gasd-`) is exempt: each instance's deciding cutoff is
-        // in the roller's file, and a rolled pair without one takes no entries.
-        let whole_stem = |f: &str| arb_core::roll::STEMS.iter().any(|s| f.strip_suffix('-') == Some(*s));
-        for (f, _, until, _) in rows.iter().filter(|r| r.2.is_finite() && !whole_stem(&r.0)) {
+        // family trades straight through its own resolution. The `-gasd-` rows
+        // are a time-of-day hold and not a reveal: every gas-daily pair is a
+        // rolled instance whose deciding cutoff is in the roller's file.
+        for (f, _, until, _) in rows.iter().filter(|r| r.2.is_finite() && r.0 != "-gasd-") {
             assert!(
                 rows.iter().any(|(g, from, end, _)| end.is_infinite() && f.contains(g.as_str()) && from >= until),
                 "`{f}` has a bounded row and no open row after it"

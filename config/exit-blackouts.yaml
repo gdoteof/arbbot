@@ -1384,92 +1384,93 @@
 # it earned on its hedged legs, so it is paused until this row is deleted. Gas
 # daily earned overall and lost only on legs opened 08:00-12:00 ET, so it is held
 # out of those hours through 2027-01-15 as a trial. Hedges and sell-backs that
-# are owed keep running.
+# are owed keep running; maker exits are held with the entries, as on any row.
+# The leading dash keeps another stem that ends in the same letters out.
 
-- family: dsld-
+- family: "-dsld-"
   from: 2027-01-01T18:00:00Z   # 2027-01-01 13:00 ET
   why: paused 2027-01-01; unhedged legs that ran to the print gave back more than the family earned
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-02T13:00:00Z   # 2027-01-02 08:00 ET
   until: 2027-01-02T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-03T13:00:00Z   # 2027-01-03 08:00 ET
   until: 2027-01-03T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-04T13:00:00Z   # 2027-01-04 08:00 ET
   until: 2027-01-04T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-05T13:00:00Z   # 2027-01-05 08:00 ET
   until: 2027-01-05T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-06T13:00:00Z   # 2027-01-06 08:00 ET
   until: 2027-01-06T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-07T13:00:00Z   # 2027-01-07 08:00 ET
   until: 2027-01-07T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-08T13:00:00Z   # 2027-01-08 08:00 ET
   until: 2027-01-08T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-09T13:00:00Z   # 2027-01-09 08:00 ET
   until: 2027-01-09T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-10T13:00:00Z   # 2027-01-10 08:00 ET
   until: 2027-01-10T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-11T13:00:00Z   # 2027-01-11 08:00 ET
   until: 2027-01-11T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-12T13:00:00Z   # 2027-01-12 08:00 ET
   until: 2027-01-12T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-13T13:00:00Z   # 2027-01-13 08:00 ET
   until: 2027-01-13T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-14T13:00:00Z   # 2027-01-14 08:00 ET
   until: 2027-01-14T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
   entries: true
 
-- family: gasd-
+- family: "-gasd-"
   from: 2027-01-15T13:00:00Z   # 2027-01-15 08:00 ET
   until: 2027-01-15T17:00:00Z
   why: trial through 2027-01-15, gas daily held out of 08:00-12:00 ET, the hours whose legs lost
