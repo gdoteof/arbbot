@@ -218,6 +218,24 @@ const RULES: &[(&str, &str, bool)] = &[
     // Neither company has set its fourth-quarter date; these are PM-US's.
     ("xvus-nvda-27feb", "2027-02-25", true),
     ("xvus-ant-27feb", "2027-02-26", true),
+    // Added 2027-01-01. Each macro print on its release day: the Bank of Israel
+    // 01-04, ISM manufacturing 01-05, South Korea's unemployment 01-12 18:00 ET,
+    // the Fed's January dissent count with its statement, the Bank of Russia
+    // 02-12. The year-end fed funds range is read at 23:59 ET on 2027-12-31.
+    // SpaceX and Anthropic (fiscal 2027, reported early 2028) take PM-US's
+    // dates. Capex guidance: a Yes pays with the fourth-quarter report, a No
+    // waits for Kalshi's window to close on 03-31, so the rows take that.
+    ("xvus-cb-boi-27jan", "2027-01-04", true),
+    ("xvus-ism-mfg-26dec", "2027-01-05", true),
+    ("xvus-krunemp-26dec", "2027-01-12", true),
+    ("xvus-fomcdissent-27jan", "2027-01-27", true),
+    ("xvus-cb-cbr-27feb", "2027-02-12", true),
+    ("xvus-fedfunds-27dec", "2028-01-01", false),
+    ("xvus-spcx-26q4", "2027-02-18", true),
+    ("xvus-ant-fy27", "2028-02-25", true),
+    ("xvus-amzn-fy27", "2027-04-01", true),
+    ("xvus-googl-fy27", "2027-04-01", true),
+    ("xvus-meta-fy27", "2027-04-01", true),
     ("xvus-gas-26dec", "2027-01-01", false),
     ("xvus-dsl-26dec", "2027-01-01", false),
     // Weekly prints, each on its publication day: the Arena leaderboard 12-21,
@@ -250,6 +268,17 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sbads-27", "2027-02-15", true),
     ("xvus-sbsetlist-27", "2027-02-15", true),
     ("xvus-time-poty-27", "2027-12-10", true),
+    // Added 2027-01-01, each the day after its announcement: the Steam Awards
+    // (winners 01-02 13:00 ET), BAFTA nominations 01-19 and the ceremony 02-21,
+    // the World Happiness Report 03-20. Spotify has not dated Wrapped 2027 (it
+    // came out 12-03 in 2025). The Times does not announce its restaurant list
+    // (2026: about 05-12); the row is PM-US's deadline, after which it pays No.
+    ("xvus-steam-26", "2027-01-03", true),
+    ("xvus-baftanom-27", "2027-01-20", true),
+    ("xvus-bafta-27", "2027-02-22", true),
+    ("xvus-whr-27", "2027-03-21", true),
+    ("xvus-nyt100-27", "2027-06-30", true),
+    ("xvus-spotify-27", "2027-12-03", true),
     // Elections take three days for the count, off the runoff where there can be
     // one: Serbia 01-17 at the latest, Tampa 04-27, Jacksonville 05-18, Mississippi's
     // primaries 08-31, Louisiana 11-20, Argentina 11-21, Houston 12-11.
@@ -267,6 +296,8 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-mexdep-27", "2027-06-09", true),
     ("xvus-grcparl-27", "2027-07-28", true),
     ("xvus-sen27-mnnom", "2027-08-13", true),
+    // The special general election itself, after its nominee row.
+    ("xvus-sen27-mn", "2027-11-05", true),
     ("xvus-gov27-msnom", "2027-09-03", true),
     ("xvus-nashvillemayor-27", "2027-09-12", true),
     ("xvus-gov27-kynom", "2027-05-21", true),
@@ -276,11 +307,29 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-columbusmayor-27", "2027-11-05", true),
     ("xvus-houstonmayor-27", "2027-12-14", true),
     ("xvus-argpres-27", "2027-11-24", true),
+    // Added 2027-01-01, three days for the count and off the runoff where there
+    // can be one. Nigeria votes 01-16, a runoff within 21 days. Mongolia's snap
+    // election is 02-25, a second round within two weeks. Anchorage (04-06, by
+    // mail) runs off in May, Colorado Springs about 05-18, Orlando in early
+    // December. Salt Lake City's canvass is two weeks after 11-02.
+    ("xvus-ngapres-27", "2027-02-09", true),
+    ("xvus-mngpres-27", "2027-03-14", true),
+    ("xvus-anchoragemayor-27", "2027-05-21", true),
+    ("xvus-cospringsmayor-27", "2027-05-21", true),
+    ("xvus-slcmayor-27", "2027-11-19", true),
+    ("xvus-orlandomayor-27", "2027-12-10", true),
     // 2028. The early-state primaries run 01-22 to 02-29 and share the last
     // one's date. Nominations are dated at the end of the convention window.
     // Both venues settle the November races on media calls, except the winner by
     // name, which Kalshi pays at the inauguration. The Supreme Court row is the
     // contracts' own deadline.
+    // Super Tuesday (California, Texas) and Pennsylvania's 04-25 primary come
+    // after the early states; their rows precede the shared one. Taiwan votes
+    // 2028-01-15.
+    ("xvus-prim28-ca", "2028-03-10", true),
+    ("xvus-prim28-tx", "2028-03-10", true),
+    ("xvus-prim28-pa", "2028-04-28", true),
+    ("xvus-twnpres-28", "2028-01-18", true),
     ("xvus-prim28", "2028-03-03", true),
     ("xvus-sen28-ohnom", "2028-03-24", true),
     ("xvus-sen28-panom", "2028-04-28", true),
@@ -296,6 +345,16 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-sen28-sdnom", "2028-08-04", true),
     ("xvus-sen28-nvnom", "2028-06-16", true),
     ("xvus-sen28-nhnom", "2028-09-15", true),
+    // Added 2027-01-01, three days past each primary; none of these states has
+    // a runoff.
+    ("xvus-sen28-innom", "2028-05-05", true),
+    ("xvus-sen28-kynom", "2028-05-19", true),
+    ("xvus-sen28-conom", "2028-06-30", true),
+    ("xvus-sen28-ksnom", "2028-08-04", true),
+    ("xvus-sen28-tnnom", "2028-08-06", true),
+    ("xvus-sen28-ctnom", "2028-08-11", true),
+    ("xvus-sen28-flnom", "2028-08-25", true),
+    ("xvus-gov28-innom", "2028-05-05", true),
     ("xvus-gov28-ncnom", "2028-05-19", true),
     ("xvus-gov28-wvnom", "2028-05-12", true),
     ("xvus-gov28-mtnom", "2028-06-09", true),
@@ -309,6 +368,7 @@ const RULES: &[(&str, &str, bool)] = &[
     ("xvus-control28", "2028-11-10", true),
     ("xvus-sen28", "2028-11-10", true),
     ("xvus-gov28", "2028-11-10", true),
+    ("xvus-hr28", "2028-11-10", true),
     ("xvus-nextscotus", "2029-01-20", false),
     // November 3 midterms. Both venues settle on media calls (Kalshi at 4 of 8
     // designated sources, PM-US on tertiary-source consensus), so the hold is
@@ -619,6 +679,38 @@ mod tests {
     }
 
     /// A rolled pair's id is its own row, and a row in `RULES` still wins.
+    #[test]
+    fn the_2027_01_01_rows_date_their_families_and_no_one_elses() {
+        for (id, date) in [
+            // A longer prefix ahead of the row it shares a stem with.
+            ("xvus-sen27-mnnomd-alfranken", "2027-08-13"),
+            ("xvus-sen27-mn-d", "2027-11-05"),
+            ("xvus-prim28-pa-dem-joshshapiro", "2028-04-28"),
+            ("xvus-prim28-ca-rep-jdvance", "2028-03-10"),
+            ("xvus-prim28-nh-rep-jdvance", "2028-03-03"),
+            ("xvus-sen28-kynomr-danielcameron", "2028-05-19"),
+            ("xvus-sen28-ky-d", "2028-11-10"),
+            ("xvus-sen28-tn-r", "2028-11-10"),
+            ("xvus-gov28-innomr-toddrokita", "2028-05-05"),
+            ("xvus-hr28-akal-d", "2028-11-10"),
+            // Families whose names start like an older one's.
+            ("xvus-baftanom-27-film-theodyssey", "2027-01-20"),
+            ("xvus-bafta-27-film-theodyssey", "2027-02-22"),
+            ("xvus-ant-fy27-rev-gt100b", "2028-02-25"),
+            ("xvus-ant-27feb-rev-gt22p0b", "2027-02-26"),
+            ("xvus-cb-boi-27jan-nochng", "2027-01-04"),
+            ("xvus-fedfunds-27dec-ge4p25", "2028-01-01"),
+            ("xvus-fedmtg-27jan-hike25", "2027-01-27"),
+            // Older rows that already cover the new names.
+            ("xvus-oscars-27-bestsong-runway", "2027-03-16"),
+            ("xvus-globes-27-song-lanieve", "2027-01-11"),
+            ("xvus-nfldraft-27-top5-archmanning", "2027-04-30"),
+            ("xvus-sen28-utnomr-mikelee", "2028-06-30"),
+        ] {
+            assert_eq!(resolve_date(id).map(|(d, _)| d), Some(date), "{id}");
+        }
+    }
+
     #[test]
     fn a_rolled_pair_resolves_on_the_day_in_its_id() {
         assert_eq!(resolve_date("xvus-gasw-26dec28-gt3p34"), Some(("2026-12-28", false)));
