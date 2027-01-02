@@ -158,6 +158,9 @@ struct Args {
     /// `--suppress market:side`, repeatable: (market, side) pairs some OTHER
     /// order-owner holds, which the quoter cancels out of and stays out of.
     suppress: Vec<(String, BookSide)>,
+    /// Keep new Kalshi entry quotes off a side a taker has just swept
+    /// (`engine::RunCfg::sweep_hold`). OFF by default.
+    sweep_hold: bool,
     /// Run the opportunistic-unwind scan and REPORT what it would exit.
     ///
     /// There is no armed spelling, and that is not caution — `crate::unwind`
@@ -302,6 +305,7 @@ fn default_args() -> Args {
         apr_asof: None,
         toxgate: None,
         suppress: Vec::new(),
+        sweep_hold: false,
         unwind_detect_only: false,
         positions_recon: false,
         positions_recon_act: false,
@@ -406,6 +410,7 @@ fn parse_args() -> Args {
                 let side = BookSide::parse(s).unwrap_or_else(|| panic!("bad suppress side {s}"));
                 a.suppress.push((m.to_string(), side));
             }
+            "--sweep-hold" => a.sweep_hold = true,
             "--unwind-detect-only" => a.unwind_detect_only = true,
             "--positions-recon" => a.positions_recon = true,
             "--positions-recon-act" => a.positions_recon_act = true,
@@ -2510,6 +2515,7 @@ fn run_cfg(
         // either way. Off in bench/replay, which has no wall clock to hold a
         // window against.
         entry_blackouts: (!bench).then(|| args.exit_blackouts.clone()),
+        sweep_hold: args.sweep_hold,
         unwind: (!bench && args.unwind_detect_only).then(|| engine::Unwind {
             marks_path: args.marks.clone(),
             // The SAME scope `load_quoters` filters the registry by, so the
@@ -2756,6 +2762,9 @@ async fn main() {
     let (exec_txs, exec_stats) = exec::spawn_executors(rate, sinks, acks);
     let mut cfg =
         run_cfg(args, bench, armed, !exec_txs.is_empty(), risk, undischarged, policy);
+    if cfg.sweep_hold {
+        eprintln!("[sweep-hold] ON: new Kalshi entry quotes stay off a side a taker just swept");
+    }
     cfg.adopt = adopt;
     cfg.opportunities = opportunities;
     let summary = engine::run(quoters, by_market, rx, exec_txs, exec_stats, cfg).await;
@@ -3860,6 +3869,19 @@ relationships:
         a.unwind_detect_only = true;
         let bench = run_cfg(a, true, false, false, None, 0, no_policy());
         assert!(bench.unwind.is_none(), "a digest replay must not acquire a scan");
+    }
+
+    /// `--sweep-hold` defaults off, so no existing invocation changes. Given,
+    /// it reaches the engine in a replay as it does live: it runs on tape time.
+    #[test]
+    fn the_sweep_hold_is_off_unless_the_flag_is_given() {
+        let off = run_cfg(default_args(), false, false, false, None, 0, no_policy());
+        assert!(!off.sweep_hold, "the default must change nothing");
+        for bench in [false, true] {
+            let mut a = default_args();
+            a.sweep_hold = true;
+            assert!(run_cfg(a, bench, false, false, None, 0, no_policy()).sweep_hold);
+        }
     }
 }
 
