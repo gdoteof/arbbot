@@ -110,6 +110,11 @@ pub struct RunCfg {
     /// turns off the tick's other wall-clock rule, the refusal of pairs past
     /// their resolve date.
     pub entry_blackouts: Option<String>,
+    /// `--sweep-hold`: keep new Kalshi entry quotes off a side a taker has
+    /// just swept (`Engine::on_trade_print`). `false` = trade prints are
+    /// skipped unread. It runs on tape time alone, so bench/replay may turn it
+    /// on.
+    pub sweep_hold: bool,
     /// Whether the venue order path is live. Reported in the stats `mode`.
     ///
     /// This existed only as an inference before (`ledger_path.is_some()`), so
@@ -593,6 +598,10 @@ struct Engine {
     /// (`entry_blackout_tick`). Every entry quote on them is suppressed and
     /// take-take passes them over.
     blacked_out: std::collections::BTreeMap<String, String>,
+    /// (Kalshi market, side taken) -> the (tape time, contracts) of the trade
+    /// prints there in the `SWEEP_HOLD_S` up to the latest one
+    /// (`on_trade_print`).
+    sweep_prints: HashMap<(String, BookSide), std::collections::VecDeque<(f64, f64)>>,
     /// A fill opened exposure since the last feed line finished, so resting
     /// quotes may no longer pass the gate (`pull_refused_quotes`).
     entry_filled: bool,
@@ -966,6 +975,7 @@ impl Engine {
             distrusted: std::collections::BTreeSet::new(),
             blacked_out: std::collections::BTreeMap::new(),
             entry_filled: false,
+            sweep_prints: HashMap::new(),
             gap_filled: Vec::new(),
             gap_sleeve_left: 0,
             gap_quoters: 0,
@@ -2436,6 +2446,21 @@ impl Engine {
                 self.on_fill(&v, venue, &market_id, ts_local_ns);
                 return;
             }
+            // A public trade print. It moves no book, so nothing is re-quoted
+            // on it: all it can do is withhold what a LATER book event would
+            // open. Kalshi usually sends a trade's book change ahead of its
+            // print, so a quote that first change invited has already gone.
+            //
+            // Kalshi alone. The recorder writes a PM-US print's `taker_side`
+            // as bought-or-sold whichever of YES and NO was traded, so it does
+            // not say which side of the YES book the taker took.
+            "trade" => {
+                if self.cfg.sweep_hold && venue == Venue::Kalshi {
+                    let now = ts_local_ns as f64 / 1e9;
+                    self.on_trade_print(&v, venue, &market_id, now, quoters, by_market);
+                }
+                return;
+            }
             _ => return,
         }
         self.n_book += 1;
@@ -2475,6 +2500,44 @@ impl Engine {
                     self.exit_dirty.push((venue, market_id));
                 }
                 self.exit_dirty_at.get_or_insert_with(std::time::Instant::now);
+            }
+        }
+    }
+
+    /// Count a trade print toward a sweep of its side of the book. On every
+    /// print that finds the last `SWEEP_HOLD_S` of prints on its side at
+    /// `SWEEP_MIN_CT` or more, each relationship with a leg on that market
+    /// opens no quote on that side for `SWEEP_HOLD_S` more
+    /// (`Quoter::hold_after_sweep`). Our own taker orders print like anyone's.
+    fn on_trade_print(
+        &mut self,
+        v: &serde_json::Value,
+        venue: Venue,
+        market_id: &str,
+        now: f64,
+        quoters: &mut [Quoter],
+        by_market: &ByMarket,
+    ) {
+        let Some(idxs) = by_market.get(&(venue, market_id.to_owned())) else { return };
+        // A taker who sells YES takes out bids; one who buys takes out asks.
+        let side = match v.get("taker_side").and_then(|x| x.as_str()) {
+            Some("sell") => BookSide::Bid,
+            Some("buy") => BookSide::Ask,
+            _ => return,
+        };
+        let Some(size) =
+            v.get("size").and_then(|x| x.as_str()).and_then(|s| s.parse::<f64>().ok())
+        else {
+            return;
+        };
+        let prints = self.sweep_prints.entry((market_id.to_owned(), side)).or_default();
+        prints.push_back((now, size));
+        while prints.front().is_some_and(|&(t, _)| t <= now - SWEEP_HOLD_S) {
+            prints.pop_front();
+        }
+        if prints.iter().map(|&(_, ct)| ct).sum::<f64>() >= SWEEP_MIN_CT {
+            for &qi in idxs {
+                quoters[qi].hold_after_sweep(market_id, side, now + SWEEP_HOLD_S);
             }
         }
     }
@@ -3151,6 +3214,28 @@ impl Engine {
     }
 }
 
+/// Contracts a taker must print on one side of a Kalshi market, inside
+/// `SWEEP_HOLD_S`, for it to count as a sweep — the smallest full entry clip
+/// (`arb_core::quoter`'s ceiling runs 50..100). Anything from 25 to 100 picks
+/// out the same entry fills of 2026-12-01..2027-01-02, so the exact figure is
+/// not what decides.
+const SWEEP_MIN_CT: f64 = 50.0;
+
+/// Both the window the prints are summed over and how long a side then stays
+/// held after each print that finds the sum at `SWEEP_MIN_CT`, in seconds of
+/// tape time. A sweep that keeps printing keeps its hold running, and a hold
+/// ends on the first book event of the pair stamped after it.
+///
+/// Sized on the same month of entry fills. A quote opened within 2s after
+/// such a print went unhedged about twice as often as any other, and those
+/// unhedged fills carried most of the month's adverse move after an unhedged
+/// entry; the hedged fills the hold would have cost had locked a fraction of
+/// that. Every one of them was a fresh quote, none a reprice. Stretching the
+/// hold to 5s added only orders that hedged or moved in our favour, and
+/// pulling quotes that already rested would have given up more hedged
+/// contracts than unhedged ones.
+const SWEEP_HOLD_S: f64 = 2.0;
+
 /// The longest a moved book waits for the maker-exit view while the feed
 /// channel never drains. Normally it is handed over the moment the channel is
 /// empty — microseconds — and this bounds a sustained burst to well inside one
@@ -3350,6 +3435,7 @@ fn test_cfg() -> RunCfg {
         suppress: Default::default(),
         maker_exit_view: false,
         entry_blackouts: None,
+        sweep_hold: false,
         unwind: None,
         marks_out: None,
         armed: false,
@@ -3550,6 +3636,7 @@ mod feed_wiring_tests {
             suppress: Default::default(),
             maker_exit_view: false,
             entry_blackouts: None,
+            sweep_hold: false,
             unwind: None,
             marks_out: None,
             armed: false,
@@ -6660,5 +6747,151 @@ mod entry_blackout_tests {
         quoters[0].cancel_all(&mut cx, wall_now(), &mut intents);
         eng.take_take_scan(&mut quoters, &[0], wall_now());
         assert_eq!(eng.n_tt, 1);
+    }
+}
+
+#[cfg(test)]
+mod sweep_hold_tests {
+    use super::*;
+    use crate::engine::toxgate_reload_tests::quoter_and_books;
+    use serde_json::json;
+
+    /// One feed line: a trade print (venue, market, taker side, contracts,
+    /// tape seconds), or both books of the pair stamped at a tape second.
+    #[derive(Clone, Copy)]
+    enum Ev {
+        Print(&'static str, &'static str, &'static str, &'static str, f64),
+        Books(f64),
+    }
+    use Ev::{Books, Print};
+
+    fn snapshot(venue: &str, market: &str, bid: &str, ask: &str, ts: f64) -> String {
+        json!({"kind": "snapshot", "venue": venue, "market_id": market,
+            "bids": [{"price": bid, "size": "500"}], "asks": [{"price": ask, "size": "500"}],
+            "seq": 1, "ts_local_ns": (ts * 1e9) as i64})
+        .to_string()
+    }
+
+    /// Feed `events` through the engine's own feed handler. `Books` are ones
+    /// on which the entry quoter wants two orders: `side` of Kalshi "K" and
+    /// the opposite side of PM-US "P". Selling Kalshi YES at 0.98 against a
+    /// PM-US YES at 0.20 pays, and so does the mirror.
+    fn engine_fed(sweep_hold: bool, side: BookSide, events: &[Ev]) -> Engine {
+        let mut eng = test_engine(RunCfg { sweep_hold, ..test_cfg() });
+        let (mut quoters, _) = quoter_and_books();
+        // "K2" is a second Kalshi market the engine follows for the same pair.
+        let by_market = HashMap::from([
+            ((Venue::Kalshi, "K".to_string()), vec![0usize]),
+            ((Venue::Kalshi, "K2".to_string()), vec![0usize]),
+            ((Venue::PolymarketUs, "P".to_string()), vec![0usize]),
+        ]);
+        let (k, p) = match side {
+            BookSide::Ask => (("0.60", "0.99"), ("0.10", "0.20")),
+            BookSide::Bid => (("0.10", "0.20"), ("0.60", "0.99")),
+        };
+        for &ev in events {
+            let lines = match ev {
+                Print(venue, market, taker, size, ts) => vec![json!({"kind": "trade",
+                    "venue": venue, "market_id": market, "price": "0.5000", "size": size,
+                    "taker_side": taker, "seq": 1, "ts_local_ns": (ts * 1e9) as i64,
+                    "ts_venue": null})
+                .to_string()],
+                Books(ts) => vec![
+                    snapshot("polymarket_us", "P", p.0, p.1, ts),
+                    snapshot("kalshi", "K", k.0, k.1, ts),
+                ],
+            };
+            for line in lines {
+                eng.on_feed_line(&line, &mut quoters, &by_market);
+            }
+        }
+        eng
+    }
+
+    /// The (venue, side) of every entry order the engine has opened.
+    fn opened(eng: &Engine) -> Vec<(&str, BookSide)> {
+        let mut v: Vec<_> = eng.order_rel.values().map(|o| (o.venue.as_str(), o.side)).collect();
+        v.sort_by_key(|(venue, _)| *venue);
+        v
+    }
+
+    fn other(side: BookSide) -> BookSide {
+        if side == BookSide::Ask { BookSide::Bid } else { BookSide::Ask }
+    }
+
+    const SIDES: [(BookSide, &str, &str); 2] =
+        [(BookSide::Ask, "buy", "sell"), (BookSide::Bid, "sell", "buy")];
+
+    /// Taker buys take out asks and taker sells take out bids. Fifty contracts
+    /// inside two seconds hold the Kalshi side taken, and only that, until two
+    /// seconds after the print that made it fifty. A print that finds the two
+    /// seconds behind it still at fifty starts the two seconds again.
+    #[test]
+    fn a_sweep_holds_new_kalshi_quotes_on_the_side_it_took() {
+        for (side, taker, _) in SIDES {
+            let both = vec![("kalshi", side), ("polymarket_us", other(side))];
+            let sweep = [Print("kalshi", "K", taker, "30.00", 100.0),
+                Print("kalshi", "K", taker, "20.00", 101.5)];
+            let eng = engine_fed(true, side, &[sweep[0], sweep[1], Books(103.25)]);
+            assert_eq!(opened(&eng), [("polymarket_us", other(side))], "{side:?} was just swept");
+            let eng = engine_fed(true, side, &[sweep[0], sweep[1], Books(103.5)]);
+            assert_eq!(opened(&eng), both, "{side:?}: the hold has run out");
+
+            let again = [Print("kalshi", "K", taker, "50", 100.0),
+                Print("kalshi", "K", taker, "1", 101.5)];
+            let eng = engine_fed(true, side, &[again[0], again[1], Books(103.25)]);
+            assert_eq!(opened(&eng), [("polymarket_us", other(side))], "{side:?}: still printing");
+            let eng = engine_fed(true, side, &[again[0], again[1], Books(103.5)]);
+            assert_eq!(opened(&eng), both);
+        }
+    }
+
+    /// Everything that is not a sweep of that side leaves both orders alone:
+    /// too few contracts, contracts too far apart or split across two markets
+    /// or both directions, the other direction, another market, a PM-US print,
+    /// and any print at all without the flag. Each is asked while a hold from
+    /// those prints would still be running.
+    #[test]
+    fn prints_that_are_not_a_sweep_of_that_side_hold_nothing() {
+        for (side, taker, against) in SIDES {
+            let cases: [(&str, bool, Vec<Ev>); 8] = [
+                ("under fifty", true, vec![Print("kalshi", "K", taker, "49.99", 100.0)]),
+                ("two seconds apart", true, vec![Print("kalshi", "K", taker, "30", 98.0),
+                    Print("kalshi", "K", taker, "30", 100.0)]),
+                ("across two markets", true, vec![Print("kalshi", "K2", taker, "30", 100.0),
+                    Print("kalshi", "K", taker, "30", 100.0)]),
+                ("across both directions", true, vec![Print("kalshi", "K", against, "30", 100.0),
+                    Print("kalshi", "K", taker, "30", 100.0)]),
+                ("the other direction", true, vec![Print("kalshi", "K", against, "500", 100.0)]),
+                ("another market", true, vec![Print("kalshi", "K2", taker, "500", 100.0)]),
+                ("PM-US", true, vec![Print("polymarket_us", "P", "buy", "500", 100.0),
+                    Print("polymarket_us", "P", "sell", "500", 100.0)]),
+                ("the flag is off", false, vec![Print("kalshi", "K", taker, "500", 100.0)]),
+            ];
+            for (what, flag, mut events) in cases {
+                events.push(Books(100.5));
+                assert_eq!(
+                    opened(&engine_fed(flag, side, &events)),
+                    [("kalshi", side), ("polymarket_us", other(side))],
+                    "{side:?}, {what}"
+                );
+            }
+        }
+    }
+
+    /// No intent comes of a print line. Kalshi's book change comes ahead of
+    /// its print, and the quote that change opened is left resting through the
+    /// hold the print starts.
+    #[test]
+    fn a_print_places_and_cancels_nothing() {
+        for (side, taker, _) in SIDES {
+            let mut events = vec![Books(100.0)];
+            let before = engine_fed(true, side, &events).n_int;
+            assert_eq!(before, 2, "the fixture opens its two orders on the book event");
+            events.push(Print("kalshi", "K", taker, "500", 100.0));
+            assert_eq!(engine_fed(true, side, &events).n_int, before, "the print line");
+            events.push(Books(100.5));
+            assert_eq!(engine_fed(true, side, &events).n_int, before, "the next book event");
+        }
     }
 }

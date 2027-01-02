@@ -329,6 +329,9 @@ pub struct Quoter {
     /// order into `resting` would pull it on its first refusal, having never
     /// been mispriced for a second.
     refused_since: HashMap<(usize, BookSide), f64>,
+    /// (market_id, side) -> the tape time before which nothing new is placed
+    /// there ([`Quoter::hold_after_sweep`]).
+    swept: HashMap<(String, BookSide), f64>,
 }
 
 fn default_meta(cx: &mut Cx) -> MarketMeta {
@@ -351,6 +354,7 @@ impl Quoter {
             resting: HashMap::new(),
             last_quote_ts: HashMap::new(),
             refused_since: HashMap::new(),
+            swept: HashMap::new(),
         }
     }
 
@@ -543,6 +547,18 @@ impl Quoter {
     /// Absent entries retain the legacy penny grid for deterministic replay.
     pub fn set_price_grid(&mut self, market: &str, grid: Option<PriceGrid>) {
         self.price_grids.insert(market.to_string(), grid);
+    }
+
+    /// A taker has just swept `side` of `market`: open no quote there before
+    /// tape time `until`. A quote opened behind a sweep is priced off the
+    /// OTHER venue's book, which has not answered the sweep yet and is where
+    /// the hedge would have to fill.
+    ///
+    /// Only an order for a side this quoter has nothing resting on is
+    /// withheld. A quote it already has there (`resting`) is not cancelled,
+    /// and is repriced or pulled exactly as it would be without a hold.
+    pub fn hold_after_sweep(&mut self, market: &str, side: BookSide, until: f64) {
+        self.swept.insert((market.to_string(), side), until);
     }
 
     pub fn set_risk(&mut self, risk: Option<Arc<dyn RiskGate>>) {
@@ -1243,6 +1259,22 @@ impl Quoter {
                         continue;
                     }
                 }
+                // SWEEP HOLD (`hold_after_sweep`): open nothing on a side a
+                // taker has just swept. Only a slot with nothing in `resting`
+                // is held, so a quote already there is repriced here, and
+                // pulled by the cap-refusal clock below, as if there were no
+                // hold. It sits above the risk gate, so an order that is not
+                // going out reserves no capital.
+                if !self.resting.contains_key(&key)
+                    && self.swept.get(&(leg_market.clone(), side)).is_some_and(|&t| now < t)
+                {
+                    intents.push(Intent::Skip(intent::Skip {
+                        relationship_id: Some(self.rel.id.clone()),
+                        skip: vec![format!("sweep hold {}", side.as_str())],
+                        ts: now,
+                    }));
+                    continue;
+                }
                 // RISK (quoter.py:302). Consulted BEFORE the cancel below, and
                 // that ordering is the point: a rejected REPLACEMENT leaves the
                 // existing quote resting instead of pulling a good one to make
@@ -1520,6 +1552,47 @@ pub(crate) mod tests_support {
         q.on_book(&mut cx, &fees, &bb, 2.0, &mut oid, &mut intents);
         assert_eq!(intents.len(), 1, "first quote suppressed: {intents:?}");
         assert!(place_on(&intents, "P").is_some(), "{intents:?}");
+    }
+
+    /// A swept side opens nothing until its hold runs out, and says why. The
+    /// hold is for that side of that market: two others, still running, are
+    /// not in its way.
+    #[test]
+    fn a_swept_side_opens_nothing_until_the_hold_runs_out() {
+        let (mut cx, fees, mut bb, mut q) = fixture();
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        pm_bid(&mut bb, "0.30", 1, 2_000_000_000);
+        q.hold_after_sweep("P", BookSide::Ask, 1e9);
+        q.hold_after_sweep("K", BookSide::Bid, 1e9);
+        q.hold_after_sweep("P", BookSide::Bid, 4.0);
+        q.on_book(&mut cx, &fees, &bb, 3.9, &mut oid, &mut intents);
+        assert!(!any_place(&intents), "{intents:?}");
+        assert_eq!(skips(&intents), vec!["sweep hold bid"]);
+
+        intents.clear();
+        q.on_book(&mut cx, &fees, &bb, 4.0, &mut oid, &mut intents);
+        assert!(place_on(&intents, "P").is_some(), "{intents:?}");
+        assert!(skips(&intents).is_empty(), "{intents:?}");
+    }
+
+    /// A hold is for a side with nothing resting on it. A quote already there
+    /// reprices through one, as it would with no hold at all.
+    #[test]
+    fn a_sweep_hold_leaves_a_resting_quote_to_reprice() {
+        let (mut cx, fees, mut bb, mut q) = fixture();
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        pm_bid(&mut bb, "0.30", 1, 2_000_000_000);
+        q.on_book(&mut cx, &fees, &bb, 2.0, &mut oid, &mut intents);
+        assert_eq!(place_on(&intents, "P").map(|p| p.price.as_str()), Some("0.31"));
+
+        // Outbid, and past the requote throttle.
+        pm_bid(&mut bb, "0.35", 2, 20_000_000_000);
+        q.hold_after_sweep("P", BookSide::Bid, 22.0);
+        intents.clear();
+        q.on_book(&mut cx, &fees, &bb, 20.0, &mut oid, &mut intents);
+        let moved = place_on(&intents, "P").expect("the reprice");
+        assert_eq!((moved.price.as_str(), moved.old_price.as_deref()), ("0.36", Some("0.31")));
+        assert!(skips(&intents).is_empty(), "{intents:?}");
     }
 
     #[test]
@@ -2030,6 +2103,24 @@ mod risk_gate_tests {
 
         q.on_book(&mut cx, &fees, &bb, 116.0, &mut oid, &mut intents);
         assert!(place_on(&intents, "P").is_some(), "{intents:?}");
+    }
+
+    /// An order a sweep hold withholds never reaches the gate, so it reserves
+    /// nothing. The order that follows the hold reserves once.
+    #[test]
+    fn an_order_a_sweep_hold_withholds_reserves_nothing() {
+        let (mut cx, fees, mut bb, mut q) = fixture();
+        let (mut oid, mut intents) = (0u64, Vec::new());
+        let gate = Always::new(true);
+        q.set_risk(Some(gate.clone()));
+        pm_bid(&mut bb, "0.30", 1, 2_000_000_000);
+        q.hold_after_sweep("P", BookSide::Bid, 4.0);
+        q.on_book(&mut cx, &fees, &bb, 3.0, &mut oid, &mut intents);
+        assert!(!any_place(&intents), "{intents:?}");
+        assert!(gate.log().is_empty(), "{:?}", gate.log());
+
+        q.on_book(&mut cx, &fees, &bb, 4.0, &mut oid, &mut intents);
+        assert_eq!(gate.log(), ["+P/bid"]);
     }
 
     /// **A cap that stays breached must PULL the quote it has frozen.**
